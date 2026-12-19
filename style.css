@@ -249,3 +249,25 @@ table.mini tr.t th,table.mini tr.t td{font-weight:700;border-bottom:0}
 .mp-m.now{box-shadow:inset 0 0 0 1px var(--accent)}
 .mp-m.on{background:var(--accent);color:#fff;font-weight:600}
 .mp-m:disabled{opacity:.35;cursor:default}
+
+/* accueil : Valider, épingler, À venir */
+.btn.ok{width:100%;padding:16px;font-size:18px}
+label.star{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink);cursor:pointer}
+label.star input{width:18px;height:18px}
+.upc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.upc h2{font-size:16px;margin:0 0 6px}
+.upc-h{font-size:12px;color:var(--muted);font-weight:600;margin:8px 0 2px}
+.upc-item{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid #EEF1F5}
+.upc-group .upc-item:last-of-type{border-bottom:0}
+.upc-item.is-star{background:#FFF9E6;margin:0 -8px;padding:7px 8px;border-radius:10px;border-bottom:0;margin-bottom:4px}
+.upc-star{border:0;background:none;font-size:18px;padding:2px;width:28px;color:#C9A227}
+.upc-main{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;border:0;background:none;text-align:left;padding:0;cursor:pointer}
+.upc-main .t{font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upc-main .s{font-size:12px;color:var(--muted)}
+.upc-item .amt{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.upc-more{border:0;background:none;color:var(--accent);font-weight:600;padding:8px 0 0}
+/* tableau : bouton Ajouter flottant, ligne récurrents */
+.fab{position:fixed;right:16px;bottom:calc(76px + var(--safe-b));z-index:30;border:0;border-radius:28px;padding:14px 20px;background:var(--accent);color:#fff;font-size:16px;font-weight:700;box-shadow:0 6px 18px rgba(47,111,214,.4)}
+.sum .recrow th,.sum .recrow td{background:#FAFAF4}
+.mbar-main b{font-size:14px}
+.mbar-main small{text-align:center;line-height:1.15}
