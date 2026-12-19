@@ -302,3 +302,9 @@ label.star input{width:18px;height:18px}
 .grid tr.flash .c,.grid tr.flash .lbl,.grid tr.flash .day{animation:flashrow 1.6s ease-out}
 .tools .vn{display:none}
 @media (max-width:560px){.tools .vw{display:none}.tools .vn{display:inline}}
+/* lot 8 : vue complète = l'Excel (totaux du jour au bout, non figés ; jours figés qui se réduisent) */
+.grid:not(.compact) .lbl{position:static;box-shadow:none}
+.grid:not(.compact) .day{box-shadow:1px 0 0 var(--line)}
+.grid.slid .le{display:none}
+.grid.slid .day{width:30px;min-width:30px;max-width:30px;font-size:13px}
+.grid.narrow .tot{width:118px;min-width:118px}

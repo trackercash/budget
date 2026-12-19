@@ -594,7 +594,7 @@ function viewTable(app, arg) {
   const [y, m] = kParts(k);
   // vue compacte : autant de cases par jour que la largeur le permet (3 sur téléphone, jusqu'à 12 sur ordinateur)
   const visFor = () => Math.max(3, Math.floor((($('#tw')?.clientWidth || window.innerWidth) - 44 - 50 - 96) / 110));
-  let VIS = 3, lastNarrow = null;
+  let VIS = 3, lastNarrow = null, slid = false;
   const isNarrow = () => ($('#tw')?.clientWidth || window.innerWidth) < 760;
   const savedVue = localStorage.getItem('budget-vue');
   let compact = savedVue ? savedVue === 'compacte' : true;   // compacte par défaut : rien à faire glisser
@@ -636,18 +636,17 @@ function viewTable(app, arg) {
     const byDay = Array.from({ length: nDays + 1 }, () => []);
     list.forEach(o => { if (o.j >= 1 && o.j <= nDays) byDay[o.j].push(o); });
     const maxCount = Math.max(0, ...byDay.map(a => a.length));
-    const cols = Math.max(mo.cols || DEFAULT_COLS, maxCount);
+    // les cases s'ajoutent toutes seules : dès qu'un jour est plein, une case vide de plus apparaît au bout
+    const base = mo.cols || DEFAULT_COLS;
+    const cols = Math.max(base, maxCount >= base ? maxCount + 1 : 0);
     const todayIso = isoDate(now());
     VIS = Math.min(visFor(), cols);
     // vue complète sur un écran étroit : jours et totaux plus serrés, figés, et les 12 cases défilent au milieu
     const narrow = !compact && isNarrow(); lastNarrow = isNarrow();
-    const one = compact || narrow;   // une seule colonne « Total du jour » (dépenses en haut, entrées en bas)
 
     // outils : vue, colonnes, récurrents retirés ce mois-ci
     const skipped = Object.keys(mo.skip || {}).filter(rid => S.profile.recurrents?.[rid]);
     $('#tools').innerHTML = `<button type="button" id="goToday">📍 Aujourd'hui</button><div class="seg mini" id="vue"><button type="button" class="${compact ? 'on' : ''}" data-v="compacte"><span class="vw">Vue c</span><span class="vn">C</span>ompacte</button><button type="button" class="${compact ? '' : 'on'}" data-v="complete"><span class="vw">Vue c</span><span class="vn">C</span>omplète<span class="vw"> (${cols} cases)</span></button></div>` +
-      (compact && VIS < cols ? '' : `<button type="button" id="addCol">+ Colonne</button>` +
-        (cols > DEFAULT_COLS && maxCount < cols ? `<button type="button" id="rmCol">− Colonne</button>` : '')) +
       (skipped.length ? `<button type="button" id="restore">${skipped.length} récurrent(s) retiré(s) ce mois-ci · rétablir</button>` : '') +
       `<span class="legend">💳 carte · 💶 espèces · 🏧 retrait · 🏦 dépôt · ↻ récurrent</span>`;
     $('#vue').addEventListener('click', e => {
@@ -658,8 +657,6 @@ function viewTable(app, arg) {
       if (k !== todayK()) { sessionStorage.setItem('budget-today', '1'); location.hash = `#/tableau/${todayK()}`; return; }
       scrollToToday();
     });
-    $('#addCol')?.addEventListener('click', () => store.mergeMonth(k, { cols: cols + 1 }));
-    $('#rmCol')?.addEventListener('click', () => store.mergeMonth(k, { cols: Math.max(DEFAULT_COLS, cols - 1) }));
     $('#restore')?.addEventListener('click', () => restoreSheet(k, skipped));
 
     let rows = '';
@@ -685,18 +682,18 @@ function viewTable(app, arg) {
       const dep = `<span class="${t.all.dep ? 'neg' : 'zero'}">${t.all.dep ? '−' + esc(money(t.all.dep)) : esc(money(0))}</span>`;
       const gain = `<span class="${t.all.gain ? 'pos' : 'zero'}">${t.all.gain ? '+' + esc(money(t.all.gain)) : esc(money(0))}</span>`;
       rows += `<tr class="motif ${iso === todayIso ? 'today' : ''}">` +
-        (d === 1 && !one ? `<td class="mois" rowspan="${nDays * 2}">${esc(MOIS[m - 1].toUpperCase())}</td>` : '') +
-        `<th class="day ${c}" rowspan="2" data-dayx="${d}">LE ${d}</th><th class="lbl ${c}">Motif</th>${motifs}` +
-        (one
+        (d === 1 && !compact && !narrow ? `<td class="mois" rowspan="${nDays * 2}">${esc(MOIS[m - 1].toUpperCase())}</td>` : '') +
+        `<th class="day ${c}" rowspan="2" data-dayx="${d}"><span class="le">LE </span>${d}</th><th class="lbl ${c}">Motif</th>${motifs}` +
+        (compact
           ? `<td class="tot1 ${c}" title="Total dépenses le ${d}">${dep}</td></tr><tr class="mont"><th class="lbl ${c}">Montant</th>${amts}<td class="tot1 ${c}" title="Total entrées le ${d}">${gain}</td></tr>`
-          : `<th class="tot r2 ${c}">TOTAL DÉPENSES LE ${d}</th><th class="tot r1 ${c}">TOTAL ENTRÉES LE ${d}</th></tr>` +
+          : `<th class="tot ${c}">TOTAL DÉPENSES LE ${d}</th><th class="tot ${c}">TOTAL ENTRÉES LE ${d}</th></tr>` +
             `<tr class="mont"><th class="lbl ${c}">Montant</th>${amts}` +
-            `<td class="tot v r2 ${c} ${t.all.dep ? 'neg' : ''}">${esc(money(t.all.dep))}</td><td class="tot v r1 ${c} ${t.all.gain ? 'pos' : ''}">${esc(money(t.all.gain))}</td></tr>`);
+            `<td class="tot v ${c} ${t.all.dep ? 'neg' : ''}">${esc(money(t.all.dep))}</td><td class="tot v ${c} ${t.all.gain ? 'pos' : ''}">${esc(money(t.all.gain))}</td></tr>`);
     }
     const tw = $('#tw'); const sx = tw.scrollLeft;
     const colgroup = compact ? `<colgroup><col class="w-day"><col class="w-lbl">${'<col>'.repeat(VIS)}<col class="w-tot"></colgroup>` : '';
-    const head = one ? `<thead><tr><th colspan="2" class="h-l"></th><th colspan="${compact ? VIS : cols}" class="h-ops">Opérations${narrow ? ' · fais glisser →' : ' (montants en €)'}</th><th class="tot1 h">Total<br>du jour</th></tr></thead>` : '';
-    tw.innerHTML = `<table class="grid ${compact ? 'compact' : ''} ${narrow ? 'narrow' : ''}">${colgroup}${head}<tbody>${rows}</tbody></table>`;
+    const head = compact ? `<thead><tr><th colspan="2"></th><th colspan="${VIS}" class="h-ops">Opérations (montants en €)</th><th class="tot1 h">Total<br>du jour</th></tr></thead>` : '';
+    tw.innerHTML = `<table class="grid ${compact ? 'compact' : ''} ${narrow ? 'narrow' : ''} ${slid && !compact ? 'slid' : ''}">${colgroup}${head}<tbody>${rows}</tbody></table>`;
     tw.scrollLeft = compact ? 0 : sx;
 
     // récap du mois : Espèces | Compte | Total
@@ -760,6 +757,16 @@ function viewTable(app, arg) {
     $('#mbar .mbar-main').addEventListener('click', () => { barOpen = !barOpen; draw(); });
   }
 
+  // vue complète : quand on glisse vers la droite, « LE 12 » devient « 12 » pour laisser la place aux cases
+  $('#tw').addEventListener('scroll', () => {
+    const tw = $('#tw'), tb = tw.querySelector('table.grid'); if (!tb || compact) return;
+    const want = slid ? tw.scrollLeft > 4 : tw.scrollLeft > 40;
+    if (want === slid) return;
+    const day = tb.querySelector('.day'); const w0 = day.offsetWidth;
+    slid = want; tb.classList.toggle('slid', slid);
+    const dw = w0 - day.offsetWidth;          // la colonne a rétréci (ou grandi) de dw pixels
+    if (slid) tw.scrollLeft = Math.max(5, tw.scrollLeft - dw);   // on compense pour que les cases ne sautent pas
+  }, { passive: true });
   $('#tw').addEventListener('click', e => {
     const dayTh = e.target.closest('[data-dayx]');
     if (dayTh) return daySheet(k, Number(dayTh.dataset.dayx));
