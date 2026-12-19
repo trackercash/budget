@@ -271,3 +271,34 @@ label.star input{width:18px;height:18px}
 .sum .recrow th,.sum .recrow td{background:#FAFAF4}
 .mbar-main b{font-size:14px}
 .mbar-main small{text-align:center;line-height:1.15}
+
+/* ---------- lot 7 ---------- */
+/* vue complète sur téléphone : jours et total du jour figés et serrés, les cases défilent au milieu */
+.grid.narrow .day{width:44px;min-width:44px;font-size:12px}
+.grid.narrow .lbl{left:44px;width:50px;min-width:50px;font-size:10px}
+.grid.narrow .c{width:104px;min-width:104px;max-width:104px}
+.grid.narrow .tot1{min-width:86px;width:86px}
+.grid.narrow thead th{height:auto;border-bottom:1px solid var(--line);background:#fff;font-size:10px;color:var(--muted);padding:4px 2px;line-height:1.15}
+.grid.narrow thead .h-l{position:sticky;left:0;z-index:4}
+.grid.narrow thead .h-ops{text-align:left;padding-left:8px}
+/* le bouton + Ajouter ne doit plus cacher le bas du récap */
+.monthsum{padding-bottom:calc(96px + var(--safe-b))}
+/* voyant de synchro */
+.top .sync{display:inline-flex;align-items:center;gap:6px;border:0;border-radius:14px;padding:5px 9px;background:rgba(255,255,255,.12);color:#fff;font-size:12px;white-space:nowrap}
+.top .sync i{width:9px;height:9px;border-radius:50%;background:#3DDC84;box-shadow:0 0 0 2px rgba(61,220,132,.3)}
+.top .sync[data-s="wait"] i{background:#FF9F1C;box-shadow:0 0 0 2px rgba(255,159,28,.35)}
+.top .sync[data-s="off"] i{background:#3DDC84;opacity:.6}
+@media (max-width:420px){.top .sync span{display:none}.top .sync{padding:7px}}
+/* fréquence des récurrents */
+.field{display:grid;gap:4px;font-size:13px;color:var(--muted)}
+.stepper{display:flex;align-items:center;gap:6px;flex-wrap:wrap;color:var(--ink);font-size:14px}
+.stepper .stb{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:20px;line-height:1;color:var(--ink)}
+.stepper input{width:56px;text-align:center;font-size:16px;padding:8px 4px}
+.stepper input::-webkit-inner-spin-button,.stepper input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.stepper input{-moz-appearance:textfield}
+.fhint{color:var(--muted);font-size:12px}
+/* ligne du jour mise en avant après « Aujourd'hui » */
+@keyframes flashrow{0%,40%{background:#FFF1B8}100%{background:transparent}}
+.grid tr.flash .c,.grid tr.flash .lbl,.grid tr.flash .day{animation:flashrow 1.6s ease-out}
+.tools .vn{display:none}
+@media (max-width:560px){.tools .vw{display:none}.tools .vn{display:inline}}

@@ -67,7 +67,7 @@ function parseBar(text) {
    S.profile = { soldeEsp, soldeCpt, debut:'YYYY-MM', recurrents: {id: {m, v, p, j, debut, fin}} }
    ========================================================= */
 const DEFAULT_PROFILE = () => ({ soldeEsp: 0, soldeCpt: 0, debut: '2027-01', recurrents: {} });
-const S = { months: {}, profile: DEFAULT_PROFILE(), user: null, mode: 'local', ready: false, online: navigator.onLine };
+const S = { months: {}, profile: DEFAULT_PROFILE(), user: null, mode: 'local', ready: false, online: navigator.onLine, pending: false };
 let store = null;
 
 function deepMerge(target, patch) {
@@ -140,13 +140,22 @@ async function firebaseStore() {
         unsub.forEach(u => u()); unsub = [];
         S.user = user; S.months = {}; S.profile = DEFAULT_PROFILE(); S.ready = false;
         if (!user) { renderLogin(); return; }
-        let gotP = false, gotM = false;
+        let gotP = false, gotM = false, pendP = false, pendM = false, lastP = null;
         const check = () => { if (gotP && gotM) { S.ready = true; onData(); } };
-        unsub.push(fsM.onSnapshot(fsM.doc(db, 'users', user.uid), snap => {
+        // hasPendingWrites = des changements faits sur l'appareil ne sont pas encore arrivés sur le serveur
+        const sync = () => setPending(pendP || pendM);
+        const MD = { includeMetadataChanges: true };
+        unsub.push(fsM.onSnapshot(fsM.doc(db, 'users', user.uid), MD, snap => {
+          pendP = snap.metadata.hasPendingWrites; sync();
+          const raw = JSON.stringify(snap.exists() ? snap.data() : {});
+          if (gotP && raw === lastP) return;   // seul l'état de synchro a changé : pas besoin de tout redessiner
+          lastP = raw;
           S.profile = Object.assign(DEFAULT_PROFILE(), snap.exists() ? snap.data() : {});
           gotP = true; S.ready ? onData() : check();
         }, fail));
-        unsub.push(fsM.onSnapshot(fsM.collection(db, 'users', user.uid, 'mois'), snap => {
+        unsub.push(fsM.onSnapshot(fsM.collection(db, 'users', user.uid, 'mois'), MD, snap => {
+          pendM = snap.metadata.hasPendingWrites; sync();
+          if (gotM && snap.docChanges().length === 0) return;   // seul l'état de synchro a changé
           const months = {};
           snap.forEach(d => { months[d.id] = d.data(); });
           S.months = months;
@@ -161,7 +170,19 @@ async function firebaseStore() {
       fsM.setDoc(fsM.doc(db, 'users', S.user.uid), toFs(patch), { merge: true }).catch(fail);
     },
     // Déconnexion : on efface aussi la copie des données gardée sur l'appareil (utile sur un ordinateur partagé)
+    // Si des opérations n'ont pas encore été envoyées (pas de réseau), on refuse : se déconnecter les effacerait.
     async signOut() {
+      const sent = await Promise.race([
+        fsM.waitForPendingWrites(db).then(() => true, () => false),
+        new Promise(r => setTimeout(() => r(false), 4000))
+      ]);
+      if (!sent || S.pending) {
+        openSheet(`<h2>🟠 Pas encore synchronisé</h2>
+          <p>Certaines opérations sont seulement sur cet appareil : elles n'ont pas encore pu être envoyées, faute de réseau.</p>
+          <p>Si tu te déconnectes maintenant, elles seront perdues. Attends que le réseau revienne et que le voyant passe au vert 🟢, puis réessaie.</p>
+          <button class="btn primary" data-close>D'accord</button>`);
+        return;
+      }
       unsub.forEach(u => u()); unsub = [];
       await authM.signOut(auth);
       try { await fsM.terminate(db); await fsM.clearIndexedDbPersistence(db); } catch (e) { console.warn(e); }
@@ -176,11 +197,33 @@ const setOp = (k, id, op) => store.mergeMonth(k, { ops: { [id]: op } });
 const delOp = (k, id) => store.mergeMonth(k, { ops: { [id]: DEL } });
 
 // f = tous les combien de mois (1 par défaut : les récurrents déjà saisis restent mensuels)
-const FREQS = [[1, 'Tous les mois'], [2, 'Tous les 2 mois'], [3, 'Tous les 3 mois'], [4, 'Tous les 4 mois'], [6, 'Tous les 6 mois'], [12, 'Tous les ans']];
-const freqLabel = f => (FREQS.find(x => x[0] === (f || 1)) || [0, `Tous les ${f} mois`])[1];
+// f = nombre de mois entre deux passages (12 = chaque année, 24 = tous les 2 ans…)
+const freqLabel = f => { f = f || 1; return f === 1 ? 'Tous les mois' : f === 12 ? 'Tous les ans' : f % 12 === 0 ? `Tous les ${f / 12} ans` : `Tous les ${f} mois`; };
 const mdiff = (a, b) => { const [ya, ma] = kParts(a), [yb, mb] = kParts(b); return (yb - ya) * 12 + (mb - ma); };
 function recActive(r, k) { return r.debut <= k && (!r.fin || k <= r.fin) && mdiff(r.debut, k) % (r.f || 1) === 0; }
-function freqSelect(id, f) { return `<select id="${id}">${FREQS.map(([v, l]) => `<option value="${v}" ${v === (f || 1) ? 'selected' : ''}>${l}</option>`).join('')}</select>`; }
+function freqHtml(id, f) {
+  f = f || 1; const yrs = f % 12 === 0; const n = yrs ? f / 12 : f;
+  return `<div class="field"><span class="flbl">Fréquence</span><div class="stepper" id="${id}" data-unit="${yrs ? 'a' : 'm'}">
+    <span>Tous les</span>
+    <button type="button" class="stb" data-st="-1" aria-label="Moins">−</button>
+    <input type="number" inputmode="numeric" min="1" max="99" value="${n}" aria-label="Nombre">
+    <button type="button" class="stb" data-st="1" aria-label="Plus">+</button>
+    <div class="seg mini"><button type="button" data-u="m" class="${yrs ? '' : 'on'}">mois</button><button type="button" data-u="a" class="${yrs ? 'on' : ''}">ans</button></div>
+  </div><small class="fhint">${esc(freqLabel(f))}</small></div>`;
+}
+function freqGet(el) {
+  const n = Math.max(1, Math.min(99, parseInt(el.querySelector('input').value, 10) || 1));
+  return el.dataset.unit === 'a' ? n * 12 : n;
+}
+const freqHint = el => { const h = el.parentElement.querySelector('.fhint'); if (h) h.textContent = freqLabel(freqGet(el)); };
+document.addEventListener('click', e => {
+  const el = e.target.closest('.stepper'); if (!el) return;
+  const st = e.target.closest('[data-st]'), u = e.target.closest('[data-u]');
+  if (st) { const i = el.querySelector('input'); i.value = Math.max(1, Math.min(99, (parseInt(i.value, 10) || 1) + Number(st.dataset.st))); }
+  if (u) { el.dataset.unit = u.dataset.u; el.querySelectorAll('[data-u]').forEach(b => b.classList.toggle('on', b === u)); }
+  if (st || u) freqHint(el);
+});
+document.addEventListener('input', e => { const el = e.target.closest('.stepper'); if (el) freqHint(el); });
 function recDay(r, k) { const [y, m] = kParts(k); return Math.min(r.j, daysIn(y, m)); }
 
 // toutes les lignes d'un mois (saisies + récurrents), triées par jour
@@ -310,6 +353,29 @@ function monthRange() {
   return [from, `${Math.max(y, +debut.slice(0, 4)) + 3}-12`];
 }
 
+// voyant de synchro dans la barre du haut : vert = tout est enregistré en ligne, orange = en attente du réseau
+function setPending(v) { if (S.pending !== v) { S.pending = v; refreshSync(); } }
+function syncState() {
+  if (S.mode !== 'firebase' || !S.user) return null;
+  if (S.pending) return { c: 'wait', t: 'À synchroniser', d: "Des opérations sont enregistrées sur cet appareil et partiront dès que le réseau reviendra. Garde l'appli connectée d'ici là." };
+  if (!S.online) return { c: 'off', t: 'Hors ligne', d: "Pas de réseau, mais tout ce qui était noté est déjà synchronisé. Tu peux continuer à noter." };
+  return { c: 'ok', t: 'Synchronisé', d: 'Tout est enregistré en ligne et visible sur tes autres appareils.' };
+}
+function refreshSync() {
+  const st = syncState();
+  $$('header.top').forEach(h => {
+    let b = h.querySelector('.sync');
+    if (!st) { b?.remove(); return; }
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.className = 'sync';
+      b.addEventListener('click', () => { const x = syncState(); if (x) toast(x.d); });
+      const h1 = h.querySelector('h1'); h1 ? h1.after(b) : h.append(b);
+    }
+    b.dataset.s = st.c; b.title = st.d;
+    b.innerHTML = `<i></i><span>${esc(st.t)}</span>`;
+  });
+}
+
 function topBar(title, back = true) {
   return `<header class="top">${back ? '<a href="#/" aria-label="Accueil">‹ Accueil</a>' : ''}<h1>${esc(title)}</h1></header>${banner()}`;
 }
@@ -333,11 +399,13 @@ function route() {
   const fn = views[view] || viewHome;
   current = { view, update: fn(app, arg) || null };
   window.scrollTo(0, 0);
+  refreshSync();
 }
 function onData() {
   if (!S.ready) return;
   if (current.view === null || current.view === 'login' || !$('#app [data-view]')) route();
   else current.update && current.update();
+  refreshSync();
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('online', () => { S.online = true; onData(); });
@@ -526,7 +594,8 @@ function viewTable(app, arg) {
   const [y, m] = kParts(k);
   // vue compacte : autant de cases par jour que la largeur le permet (3 sur téléphone, jusqu'à 12 sur ordinateur)
   const visFor = () => Math.max(3, Math.floor((($('#tw')?.clientWidth || window.innerWidth) - 44 - 50 - 96) / 110));
-  let VIS = 3;
+  let VIS = 3, lastNarrow = null;
+  const isNarrow = () => ($('#tw')?.clientWidth || window.innerWidth) < 760;
   const savedVue = localStorage.getItem('budget-vue');
   let compact = savedVue ? savedVue === 'compacte' : true;   // compacte par défaut : rien à faire glisser
   let barOpen = false;
@@ -570,10 +639,13 @@ function viewTable(app, arg) {
     const cols = Math.max(mo.cols || DEFAULT_COLS, maxCount);
     const todayIso = isoDate(now());
     VIS = Math.min(visFor(), cols);
+    // vue complète sur un écran étroit : jours et totaux plus serrés, figés, et les 12 cases défilent au milieu
+    const narrow = !compact && isNarrow(); lastNarrow = isNarrow();
+    const one = compact || narrow;   // une seule colonne « Total du jour » (dépenses en haut, entrées en bas)
 
     // outils : vue, colonnes, récurrents retirés ce mois-ci
     const skipped = Object.keys(mo.skip || {}).filter(rid => S.profile.recurrents?.[rid]);
-    $('#tools').innerHTML = `<div class="seg mini" id="vue"><button type="button" class="${compact ? 'on' : ''}" data-v="compacte">Vue compacte</button><button type="button" class="${compact ? '' : 'on'}" data-v="complete">Vue complète (${cols} cases)</button></div>` +
+    $('#tools').innerHTML = `<button type="button" id="goToday">📍 Aujourd'hui</button><div class="seg mini" id="vue"><button type="button" class="${compact ? 'on' : ''}" data-v="compacte"><span class="vw">Vue c</span><span class="vn">C</span>ompacte</button><button type="button" class="${compact ? '' : 'on'}" data-v="complete"><span class="vw">Vue c</span><span class="vn">C</span>omplète<span class="vw"> (${cols} cases)</span></button></div>` +
       (compact && VIS < cols ? '' : `<button type="button" id="addCol">+ Colonne</button>` +
         (cols > DEFAULT_COLS && maxCount < cols ? `<button type="button" id="rmCol">− Colonne</button>` : '')) +
       (skipped.length ? `<button type="button" id="restore">${skipped.length} récurrent(s) retiré(s) ce mois-ci · rétablir</button>` : '') +
@@ -581,6 +653,10 @@ function viewTable(app, arg) {
     $('#vue').addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       compact = b.dataset.v === 'compacte'; localStorage.setItem('budget-vue', b.dataset.v); draw();
+    });
+    $('#goToday').addEventListener('click', () => {
+      if (k !== todayK()) { sessionStorage.setItem('budget-today', '1'); location.hash = `#/tableau/${todayK()}`; return; }
+      scrollToToday();
     });
     $('#addCol')?.addEventListener('click', () => store.mergeMonth(k, { cols: cols + 1 }));
     $('#rmCol')?.addEventListener('click', () => store.mergeMonth(k, { cols: Math.max(DEFAULT_COLS, cols - 1) }));
@@ -609,9 +685,9 @@ function viewTable(app, arg) {
       const dep = `<span class="${t.all.dep ? 'neg' : 'zero'}">${t.all.dep ? '−' + esc(money(t.all.dep)) : esc(money(0))}</span>`;
       const gain = `<span class="${t.all.gain ? 'pos' : 'zero'}">${t.all.gain ? '+' + esc(money(t.all.gain)) : esc(money(0))}</span>`;
       rows += `<tr class="motif ${iso === todayIso ? 'today' : ''}">` +
-        (d === 1 && !compact ? `<td class="mois" rowspan="${nDays * 2}">${esc(MOIS[m - 1].toUpperCase())}</td>` : '') +
+        (d === 1 && !one ? `<td class="mois" rowspan="${nDays * 2}">${esc(MOIS[m - 1].toUpperCase())}</td>` : '') +
         `<th class="day ${c}" rowspan="2" data-dayx="${d}">LE ${d}</th><th class="lbl ${c}">Motif</th>${motifs}` +
-        (compact
+        (one
           ? `<td class="tot1 ${c}" title="Total dépenses le ${d}">${dep}</td></tr><tr class="mont"><th class="lbl ${c}">Montant</th>${amts}<td class="tot1 ${c}" title="Total entrées le ${d}">${gain}</td></tr>`
           : `<th class="tot r2 ${c}">TOTAL DÉPENSES LE ${d}</th><th class="tot r1 ${c}">TOTAL ENTRÉES LE ${d}</th></tr>` +
             `<tr class="mont"><th class="lbl ${c}">Montant</th>${amts}` +
@@ -619,8 +695,8 @@ function viewTable(app, arg) {
     }
     const tw = $('#tw'); const sx = tw.scrollLeft;
     const colgroup = compact ? `<colgroup><col class="w-day"><col class="w-lbl">${'<col>'.repeat(VIS)}<col class="w-tot"></colgroup>` : '';
-    const head = compact ? `<thead><tr><th colspan="2"></th><th colspan="${VIS}" class="h-ops">Opérations (montants en €)</th><th class="tot1 h">Total<br>du jour</th></tr></thead>` : '';
-    tw.innerHTML = `<table class="grid ${compact ? 'compact' : ''}">${colgroup}${head}<tbody>${rows}</tbody></table>`;
+    const head = one ? `<thead><tr><th colspan="2" class="h-l"></th><th colspan="${compact ? VIS : cols}" class="h-ops">Opérations${narrow ? ' · fais glisser →' : ' (montants en €)'}</th><th class="tot1 h">Total<br>du jour</th></tr></thead>` : '';
+    tw.innerHTML = `<table class="grid ${compact ? 'compact' : ''} ${narrow ? 'narrow' : ''}">${colgroup}${head}<tbody>${rows}</tbody></table>`;
     tw.scrollLeft = compact ? 0 : sx;
 
     // récap du mois : Espèces | Compte | Total
@@ -694,10 +770,18 @@ function viewTable(app, arg) {
     if (id.startsWith('r:')) return recOccurrenceSheet(k, id.slice(2));
     const op = S.months[k]?.ops?.[id]; if (op) opSheet({ k, id, op });
   });
+  function scrollToToday() {
+    const tr = $('#tw tr.today'); if (!tr) return;
+    const y0 = tr.getBoundingClientRect().top + window.scrollY - window.innerHeight / 2 + 30;
+    window.scrollTo({ top: Math.max(0, y0), behavior: 'smooth' });
+    $('#tw').scrollTo({ left: 0, behavior: 'smooth' });
+    [tr, tr.nextElementSibling].forEach(r => { r?.classList.remove('flash'); void r?.offsetWidth; r?.classList.add('flash'); });
+  }
   draw();
+  if (sessionStorage.getItem('budget-today')) { sessionStorage.removeItem('budget-today'); setTimeout(scrollToToday, 60); }
   // si la fenêtre change de taille (rotation du téléphone, fenêtre agrandie), on recalcule le nombre de cases
   let rz;
-  const onResize = () => { clearTimeout(rz); rz = setTimeout(() => { if (!$('#tw')) return window.removeEventListener('resize', onResize); if (compact && visFor() !== VIS) draw(); }, 150); };
+  const onResize = () => { clearTimeout(rz); rz = setTimeout(() => { if (!$('#tw')) return window.removeEventListener('resize', onResize); if ((compact && visFor() !== VIS) || (!compact && isNarrow() !== lastNarrow)) draw(); }, 150); };
   window.addEventListener('resize', onResize);
   return () => { if (document.activeElement?.closest?.('#msum input')) return; draw(); };
 }
@@ -815,7 +899,7 @@ function viewRecurrents(app) {
             <label>Le … de chaque mois<input id="rJ" type="number" min="1" max="31" inputmode="numeric" value="1"></label></div>
           ${segHtml('rs', [[-1, '− Dépense'], [1, '+ Gain']], -1, 'sens')}
           ${segHtml('rp', [['cb', '💳 Carte bancaire'], ['esp', '💶 Espèces']], 'cb')}
-          <label>Fréquence${freqSelect('rF', 1)}</label>
+          ${freqHtml('rF', 1)}
           <label>À partir de</label>${mpHtml('rD', todayK() < (S.profile.debut || '2027-01') ? S.profile.debut : todayK())}
           <label class="star"><input type="checkbox" id="rS"> ⭐ Épingler dans « À venir » sur l'accueil</label>
           <div class="err" id="rErr"></div>
@@ -833,8 +917,8 @@ function viewRecurrents(app) {
     if (!$('#rM').value.trim()) return void ($('#rErr').textContent = 'Indique un motif.');
     if (a == null || a === 0) return void ($('#rErr').textContent = 'Indique un montant, ex : 13,49');
     const id = newId();
-    store.mergeProfile({ recurrents: { [id]: { m: $('#rM').value.trim(), v: Math.abs(a) * Number(rs.get()), p: rp.get(), j, debut: $('#rD').value, fin: null, f: Number($('#rF').value) || 1, s: $('#rS').checked } } });
-    $('#rM').value = ''; $('#rV').value = ''; $('#rErr').textContent = ''; $('#rS').checked = false; $('#rF').value = '1';
+    store.mergeProfile({ recurrents: { [id]: { m: $('#rM').value.trim(), v: Math.abs(a) * Number(rs.get()), p: rp.get(), j, debut: $('#rD').value, fin: null, f: freqGet($('#rF')), s: $('#rS').checked } } });
+    $('#rM').value = ''; $('#rV').value = ''; $('#rErr').textContent = ''; $('#rS').checked = false; $('#rF').parentElement.outerHTML = freqHtml('rF', 1);
     toast('Récurrent ajouté.');
   });
 
@@ -876,7 +960,7 @@ function recManageSheet(id, r) {
           <label>Le … du mois<input id="eJ" type="number" min="1" max="31" value="${r.j}"></label></div>
         ${segHtml('es', [[-1, '− Dépense'], [1, '+ Gain']], r.v > 0 ? 1 : -1, 'sens')}
         ${segHtml('ep', [['cb', '💳 Carte bancaire'], ['esp', '💶 Espèces']], r.p)}
-        <label>Fréquence${freqSelect('eF', r.f)}</label>
+        ${freqHtml('eF', r.f)}
         <label>Appliquer à partir de</label>${mpHtml('eFrom', startDefault, r.debut)}
         <p style="margin:0">Les mois d'avant gardent l'ancien montant.</p>
         <div class="err" id="eErr"></div>
@@ -898,7 +982,7 @@ function recManageSheet(id, r) {
     $('#eSave', p).addEventListener('click', () => {
       const a = parseAmount($('#eV', p).value);
       if (a == null || a === 0) { $('#eErr', p).textContent = 'Montant non reconnu.'; return; }
-      const nr = { m: $('#eM', p).value.trim() || r.m, v: Math.abs(a) * Number(es.get()), p: ep.get(), j: Math.min(31, Math.max(1, parseInt($('#eJ', p).value, 10) || r.j)), f: Number($('#eF', p).value) || 1, s: $('#eS', p).checked };
+      const nr = { m: $('#eM', p).value.trim() || r.m, v: Math.abs(a) * Number(es.get()), p: ep.get(), j: Math.min(31, Math.max(1, parseInt($('#eJ', p).value, 10) || r.j)), f: freqGet($('#eF', p)), s: $('#eS', p).checked };
       const fromK = $('#eFrom', p).value;
       if (fromK <= r.debut) {
         store.mergeProfile({ recurrents: { [id]: nr } });           // aucun mois passé concerné
