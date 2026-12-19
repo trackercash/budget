@@ -1,0 +1,1144 @@
+import { firebaseConfig } from './config.js';
+
+/* =========================================================
+   Mon budget — appli de suivi (même principe que le tableau Excel)
+   Montants stockés en centimes (entiers) pour éviter les erreurs d'arrondi.
+   ========================================================= */
+
+const FB_VERSION = '13.5.1';
+const MOIS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+const MOIS_C = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const JOURS = ['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'];
+const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)' };
+const MOVE = p => p === 'ret' || p === 'depot';   // mouvements entre espèces et compte (total inchangé)
+const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦' };
+const DEFAULT_COLS = 12;
+const DEL = Symbol('delete');
+
+const nf = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const mkey = (y, m) => `${y}-${pad(m)}`;            // m = 1..12
+const kParts = k => k.split('-').map(Number);       // [y, m]
+const daysIn = (y, m) => new Date(y, m, 0).getDate();
+const nextK = k => { let [y, m] = kParts(k); m++; if (m > 12) { m = 1; y++; } return mkey(y, m); };
+const prevK = k => { let [y, m] = kParts(k); m--; if (m < 1) { m = 12; y--; } return mkey(y, m); };
+const kLabel = k => { const [y, m] = kParts(k); return `${MOIS[m - 1]} ${y}`; };
+const kShort = k => { const [y, m] = kParts(k); return `${MOIS_C[m - 1]} ${y}`; };
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const money = c => nf.format((c || 0) / 100);
+const signed = c => (c > 0 ? '+' : '') + money(c);
+const cls = c => c < 0 ? 'neg' : c > 0 ? 'pos' : '';
+const now = () => new Date();
+const todayK = () => { const d = now(); return mkey(d.getFullYear(), d.getMonth() + 1); };
+const isoDate = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hhmm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+/* ---------- lecture des montants tapés ---------- */
+// "4,50" "4.5" "-12" "+1 200,00 €" -> centimes (signe conservé), ou null
+function parseAmount(str) {
+  if (str == null) return null;
+  let s = String(str).replace(/[\s\u00a0\u202f€]/g, '').replace('−', '-').replace(',', '.');
+  if (!/^[+-]?\d+(\.\d{0,2})?$/.test(s)) return null;
+  return Math.round(parseFloat(s) * 100);
+}
+// "Boulangerie 4,50" -> { motif:'Boulangerie', cents:450, sign:null }
+function parseBar(text) {
+  const t = String(text || '');
+  const re = /(^|\s)([+\-−]?)\s?(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*€?(?=\s|$)/g;
+  let m, last = null;
+  while ((m = re.exec(t))) last = m;
+  if (!last) return { motif: t.trim(), cents: null, sign: null };
+  const whole = last[3].replace(/[ \u00a0\u202f]/g, '');
+  const dec = (last[4] || '').padEnd(2, '0');
+  const cents = parseInt(whole, 10) * 100 + (dec ? parseInt(dec, 10) : 0);
+  const sign = last[2] === '+' ? 1 : (last[2] === '-' || last[2] === '−') ? -1 : null;
+  const motif = (t.slice(0, last.index) + ' ' + t.slice(last.index + last[0].length)).replace(/\s+/g, ' ').trim();
+  return { motif, cents, sign };
+}
+
+/* =========================================================
+   Données
+   S.months[k] = { ops: {id: {j, m, v, p, t, c}}, cols, skip: {recId:true} }
+     j = jour, m = motif, v = montant en centimes (négatif = dépense),
+     p = 'cb' | 'esp', t = heure "HH:MM", c = date de création (ms)
+   S.profile = { soldeEsp, soldeCpt, debut:'YYYY-MM', recurrents: {id: {m, v, p, j, debut, fin}} }
+   ========================================================= */
+const DEFAULT_PROFILE = () => ({ soldeEsp: 0, soldeCpt: 0, debut: '2027-01', recurrents: {} });
+const S = { months: {}, profile: DEFAULT_PROFILE(), user: null, mode: 'local', ready: false, online: navigator.onLine };
+let store = null;
+
+function deepMerge(target, patch) {
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === DEL) delete target[k];
+    else if (v && typeof v === 'object' && !Array.isArray(v)) {
+      if (!target[k] || typeof target[k] !== 'object') target[k] = {};
+      deepMerge(target[k], v);
+    } else target[k] = v;
+  }
+  return target;
+}
+
+/* --- mode essai : tout reste sur l'appareil --- */
+function localStore() {
+  const KEY = 'budget-essai-v1';
+  let data = { months: {}, profile: {} };
+  try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch (e) { /* stockage indisponible */ }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { /* ignore */ } };
+  const publish = () => {
+    S.months = data.months;
+    S.profile = Object.assign(DEFAULT_PROFILE(), data.profile);
+    S.ready = true;
+    onData();
+  };
+  return {
+    start() { publish(); },
+    mergeMonth(k, patch) { data.months[k] = deepMerge(data.months[k] || {}, patch); save(); publish(); },
+    mergeProfile(patch) { deepMerge(data.profile, patch); save(); publish(); },
+    signOut() {}
+  };
+}
+
+/* --- mode synchronisé : Firebase (un espace séparé par personne) --- */
+async function firebaseStore() {
+  const B = `https://www.gstatic.com/firebasejs/${FB_VERSION}`;
+  const [appM, authM, fsM] = await Promise.all([
+    import(`${B}/firebase-app.js`), import(`${B}/firebase-auth.js`), import(`${B}/firebase-firestore.js`)
+  ]);
+  const app = appM.initializeApp(firebaseConfig);
+  const auth = authM.getAuth(app);
+  auth.languageCode = 'fr';
+  let db;
+  try {
+    db = fsM.initializeFirestore(app, { localCache: fsM.persistentLocalCache({ tabManager: fsM.persistentMultipleTabManager() }) });
+  } catch (e) { db = fsM.getFirestore(app); }
+
+  // tests en local uniquement (http://localhost/?emu) : utilise les émulateurs Firebase au lieu des vrais serveurs
+  if (location.hostname === 'localhost' && new URLSearchParams(location.search).has('emu')) {
+    authM.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+    fsM.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  }
+  const toFs = patch => {
+    const o = {};
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === DEL) o[k] = fsM.deleteField();
+      else if (v && typeof v === 'object' && !Array.isArray(v)) o[k] = toFs(v);
+      else o[k] = v;
+    }
+    return o;
+  };
+  const fail = e => { console.error(e); toast("Erreur d'enregistrement : " + (e.code || e.message)); };
+  let unsub = [];
+
+  const api = {
+    auth, authM,
+    start() {
+      authM.getRedirectResult(auth).catch(e => console.warn(e));
+      authM.onAuthStateChanged(auth, user => {
+        unsub.forEach(u => u()); unsub = [];
+        S.user = user; S.months = {}; S.profile = DEFAULT_PROFILE(); S.ready = false;
+        if (!user) { renderLogin(); return; }
+        let gotP = false, gotM = false;
+        const check = () => { if (gotP && gotM) { S.ready = true; onData(); } };
+        unsub.push(fsM.onSnapshot(fsM.doc(db, 'users', user.uid), snap => {
+          S.profile = Object.assign(DEFAULT_PROFILE(), snap.exists() ? snap.data() : {});
+          gotP = true; S.ready ? onData() : check();
+        }, fail));
+        unsub.push(fsM.onSnapshot(fsM.collection(db, 'users', user.uid, 'mois'), snap => {
+          const months = {};
+          snap.forEach(d => { months[d.id] = d.data(); });
+          S.months = months;
+          gotM = true; S.ready ? onData() : check();
+        }, fail));
+      });
+    },
+    mergeMonth(k, patch) {
+      fsM.setDoc(fsM.doc(db, 'users', S.user.uid, 'mois', k), toFs(patch), { merge: true }).catch(fail);
+    },
+    mergeProfile(patch) {
+      fsM.setDoc(fsM.doc(db, 'users', S.user.uid), toFs(patch), { merge: true }).catch(fail);
+    },
+    // Déconnexion : on efface aussi la copie des données gardée sur l'appareil (utile sur un ordinateur partagé)
+    async signOut() {
+      unsub.forEach(u => u()); unsub = [];
+      await authM.signOut(auth);
+      try { await fsM.terminate(db); await fsM.clearIndexedDbPersistence(db); } catch (e) { console.warn(e); }
+      location.reload();
+    }
+  };
+  return api;
+}
+
+/* --- opérations --- */
+const setOp = (k, id, op) => store.mergeMonth(k, { ops: { [id]: op } });
+const delOp = (k, id) => store.mergeMonth(k, { ops: { [id]: DEL } });
+
+function recActive(r, k) { return r.debut <= k && (!r.fin || k <= r.fin); }
+function recDay(r, k) { const [y, m] = kParts(k); return Math.min(r.j, daysIn(y, m)); }
+
+// toutes les lignes d'un mois (saisies + récurrents), triées par jour
+function monthOps(k) {
+  const mo = S.months[k] || {};
+  const list = [];
+  for (const [id, o] of Object.entries(mo.ops || {})) list.push({ id, ...o, kind: 'op' });
+  const skip = mo.skip || {};
+  for (const [rid, r] of Object.entries(S.profile.recurrents || {})) {
+    if (!recActive(r, k) || skip[rid]) continue;
+    list.push({ id: 'r:' + rid, rec: rid, kind: 'rec', j: recDay(r, k), m: r.m, v: r.v, p: r.p, t: '', c: 0 });
+  }
+  list.sort((a, b) => a.j - b.j || (a.kind === b.kind ? 0 : a.kind === 'rec' ? -1 : 1) || (a.t || '').localeCompare(b.t || '') || a.c - b.c);
+  return list;
+}
+
+function totalsOf(list) {
+  // un retrait (p:'ret', montant positif) enlève du compte et ajoute aux espèces : le total ne bouge pas
+  // un dépôt (p:'depot') fait l'inverse : espèces en moins, compte en plus
+  const t = { esp: { dep: 0, gain: 0, diff: 0 }, cb: { dep: 0, gain: 0, diff: 0 }, all: { dep: 0, gain: 0, diff: 0 }, ret: 0, depot: 0 };
+  for (const o of list) {
+    if (o.p === 'ret') { t.ret += Math.abs(o.v); continue; }
+    if (o.p === 'depot') { t.depot += Math.abs(o.v); continue; }
+    const p = o.p === 'esp' ? 'esp' : 'cb';
+    if (o.v < 0) { t[p].dep += -o.v; t.all.dep += -o.v; } else { t[p].gain += o.v; t.all.gain += o.v; }
+  }
+  for (const x of ['esp', 'cb', 'all']) t[x].diff = t[x].gain - t[x].dep;
+  t.esp.diff += t.ret - t.depot; t.cb.diff += t.depot - t.ret;
+  return t;
+}
+
+// cumul des mois passés (solde de départ compris) avant le mois k
+function cumulBefore(k) {
+  const debut = S.profile.debut || '2027-01';
+  if (k <= debut) return k === debut ? { esp: S.profile.soldeEsp || 0, cb: S.profile.soldeCpt || 0 } : { esp: 0, cb: 0 };
+  let esp = S.profile.soldeEsp || 0, cb = S.profile.soldeCpt || 0;
+  for (let m = debut; m < k; m = nextK(m)) { const t = totalsOf(monthOps(m)); esp += t.esp.diff; cb += t.cb.diff; }
+  return { esp, cb };
+}
+
+/* =========================================================
+   Petits outils d'interface
+   ========================================================= */
+let toastTimer;
+function toast(msg, action) {
+  const el = $('#toast');
+  el.innerHTML = `<span>${esc(msg)}</span>` + (action ? `<button type="button">${esc(action.label)}</button>` : '');
+  el.hidden = false;
+  if (action) $('button', el).addEventListener('click', () => { el.hidden = true; action.fn(); });
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, action ? 6000 : 3000);
+}
+
+function openSheet(html, mount) {
+  const s = $('#sheet');
+  s.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true">${html}</div>`;
+  s.hidden = false;
+  $('#toast').hidden = true;
+  $('.backdrop', s).addEventListener('click', closeSheet);
+  $$('[data-close]', s).forEach(b => b.addEventListener('click', closeSheet));
+  mount && mount($('.panel', s));
+}
+function closeSheet() { const s = $('#sheet'); s.hidden = true; s.innerHTML = ''; }
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+
+function segHtml(name, options, value, extra = '') {
+  return `<div class="seg ${extra}" data-seg="${name}">` +
+    options.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(v) === String(value) ? 'on' : ''}">${l}</button>`).join('') + '</div>';
+}
+function bindSeg(root, name, onChange) {
+  const seg = $(`[data-seg="${name}"]`, root);
+  seg.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    $$('button', seg).forEach(x => x.classList.toggle('on', x === b));
+    onChange && onChange(b.dataset.v);
+  });
+  return {
+    get: () => $('button.on', seg)?.dataset.v,
+    set: v => $$('button', seg).forEach(x => x.classList.toggle('on', x.dataset.v === String(v)))
+  };
+}
+function monthOptions(selected, from, to) {
+  let html = '';
+  for (let k = from; k <= to; k = nextK(k)) html += `<option value="${k}" ${k === selected ? 'selected' : ''}>${kLabel(k)}</option>`;
+  return html;
+}
+/* --- petit sélecteur de mois : l'année avec deux flèches, puis les 12 mois en grille --- */
+// La valeur ('YYYY-MM') est gardée dans un champ caché qui porte l'id : on la lit avec $('#id').value.
+function mpHtml(id, value, min = '', max = '') {
+  return `<div class="mp" data-min="${esc(min)}" data-max="${esc(max)}"><input type="hidden" id="${id}" value="${esc(value)}">
+    <button type="button" class="mp-btn"><span>${esc(kLabel(value))}</span><i>▾</i></button>
+    <div class="mp-panel" hidden></div></div>`;
+}
+function mpDraw(mp, year) {
+  const val = $('input', mp).value, min = mp.dataset.min, max = mp.dataset.max;
+  mp.dataset.year = year;
+  $('.mp-panel', mp).innerHTML = `<div class="mp-head"><button type="button" class="mp-y" data-d="-1" aria-label="Année précédente">‹</button><b>${year}</b><button type="button" class="mp-y" data-d="1" aria-label="Année suivante">›</button></div>
+    <div class="mp-grid">${MOIS_C.map((n, i) => { const k = mkey(year, i + 1); const off = (min && k < min) || (max && k > max);
+      return `<button type="button" class="mp-m ${k === val ? 'on' : ''} ${k === todayK() ? 'now' : ''}" data-k="${k}" ${off ? 'disabled' : ''}>${n.replace('.', '')}</button>`; }).join('')}</div>`;
+}
+document.addEventListener('click', e => {
+  const mp = e.target.closest('.mp');
+  $$('.mp-panel:not([hidden])').forEach(pn => { if (!mp || !mp.contains(pn)) pn.hidden = true; });
+  if (!mp) return;
+  if (e.target.closest('.mp-btn')) {
+    const pn = $('.mp-panel', mp); pn.hidden = !pn.hidden;
+    if (!pn.hidden) mpDraw(mp, Number($('input', mp).value.slice(0, 4)));
+  } else if (e.target.closest('.mp-y')) {
+    mpDraw(mp, Number(mp.dataset.year) + Number(e.target.closest('.mp-y').dataset.d));
+  } else if (e.target.closest('.mp-m')) {
+    const k = e.target.closest('.mp-m').dataset.k, inp = $('input', mp);
+    inp.value = k; $('.mp-btn span', mp).textContent = kLabel(k); $('.mp-panel', mp).hidden = true;
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+});
+
+function monthRange() {
+  const t = todayK(); const [y] = kParts(t);
+  const debut = S.profile.debut || '2027-01';
+  const from = (debut < t ? debut : t).slice(0, 4) - 1 + '-01';
+  return [from, `${Math.max(y, +debut.slice(0, 4)) + 3}-12`];
+}
+
+function topBar(title, back = true) {
+  return `<header class="top">${back ? '<a href="#/" aria-label="Accueil">‹ Accueil</a>' : ''}<h1>${esc(title)}</h1></header>${banner()}`;
+}
+function banner() {
+  if (S.mode === 'local') return `<div class="banner">Mode essai : les données restent sur cet appareil (pas encore de synchro).</div>`;
+  if (!S.online) return `<div class="banner off">Hors connexion : tu peux continuer à noter, tout se synchronisera au retour du réseau.</div>`;
+  return '';
+}
+
+/* =========================================================
+   Navigation
+   ========================================================= */
+let current = { view: null, update: null };
+function route() {
+  if (!S.ready) return;
+  closeSheet();
+  const h = location.hash.replace(/^#\/?/, '');
+  const [view, arg] = h.split('/');
+  const app = $('#app');
+  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings };
+  const fn = views[view] || viewHome;
+  current = { view, update: fn(app, arg) || null };
+  window.scrollTo(0, 0);
+}
+function onData() {
+  if (!S.ready) return;
+  if (current.view === null || current.view === 'login' || !$('#app [data-view]')) route();
+  else current.update && current.update();
+}
+window.addEventListener('hashchange', route);
+window.addEventListener('online', () => { S.online = true; onData(); });
+window.addEventListener('offline', () => { S.online = false; onData(); });
+
+/* =========================================================
+   Accueil : la barre de saisie
+   ========================================================= */
+function viewHome(app) {
+  const d = now();
+  const lastMode = localStorage.getItem('budget-mode') || 'cb';
+  app.innerHTML = `<div data-view="home">
+    <header class="top"><h1>Mon budget</h1>
+      <a href="#/recurrents">Récurrents</a><a href="#/reglages" aria-label="Réglages">⚙︎</a></header>
+    ${banner()}
+    <main class="home">
+      <div class="date-line" id="dateLine">${esc(JOURS[d.getDay()])} ${d.getDate()} ${esc(MOIS[d.getMonth()].toLowerCase())} ${d.getFullYear()}</div>
+      <form class="fields" id="barForm" autocomplete="off">
+        <div class="bar"><input id="motif" type="text" placeholder="Motif (ex : Boulangerie)" enterkeyhint="next" aria-label="Motif"></div>
+        <div class="bar amount"><input id="montant" type="text" inputmode="decimal" placeholder="Montant" enterkeyhint="done" aria-label="Montant"><span class="eur">€</span></div>
+        <button type="submit" hidden></button>
+      </form>
+      ${segHtml('sens', [[-1, '− Dépense'], [1, '+ Gain'], ['ret', '🏧 Retrait'], ['depot', '🏦 Dépôt']], -1, 'sens four')}
+      ${segHtml('mode', [['cb', '💳 Carte bancaire'], ['esp', '💶 Espèces']], lastMode)}
+      <div class="preview" id="preview">Écris le motif et le montant.</div>
+      <div class="actions">
+        <button type="button" class="btn primary" id="btnToday" disabled>Aujourd'hui</button>
+        <button type="button" class="btn flex" id="btnOther" disabled>Autre date</button>
+      </div>
+      <div class="other" id="other" hidden>
+        <div class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button></div>
+        <div class="row"><input type="date" id="oDate" aria-label="Date"><input type="time" id="oTime" aria-label="Heure"></div>
+        <button type="button" class="btn primary" id="btnSaveOther">Enregistrer à cette date</button>
+      </div>
+      <a class="big-link" href="#/tableau">Ouvrir le tableau →</a>
+      <div class="home-links"><a href="#/recap">Récap de l'année</a><a href="#/recurrents">Dépenses récurrentes</a></div>
+    </main></div>`;
+
+  const input = $('#motif'), amt = $('#montant'), prev = $('#preview');
+  const modeSeg = $('[data-seg="mode"]', app);
+  const sens = bindSeg(app, 'sens', () => refresh());
+  const mode = bindSeg(app, 'mode', v => { localStorage.setItem('budget-mode', v); refresh(); });
+  let cents = null;
+
+  function refresh() {
+    const raw = amt.value.trim();
+    if (raw.startsWith('-') || raw.startsWith('−')) sens.set(-1);
+    else if (raw.startsWith('+')) sens.set(1);
+    const a = parseAmount(raw);
+    cents = a == null ? null : Math.abs(a);
+    const kind = sens.get(), isRet = MOVE(kind);
+    modeSeg.hidden = isRet;
+    const ok = cents != null && cents > 0;
+    $('#btnToday').disabled = !ok; $('#btnOther').disabled = !ok;
+    if (!raw && !input.value.trim()) { prev.innerHTML = kind === 'ret' ? 'Retrait : l\'argent passe du compte aux espèces.' : kind === 'depot' ? 'Dépôt : les espèces passent sur le compte.' : 'Écris le motif et le montant.'; return; }
+    if (!ok) { prev.innerHTML = raw ? 'Montant non reconnu, ex : <b>4,50</b>' : 'Ajoute le montant.'; return; }
+    const motif = input.value.trim();
+    if (kind === 'ret') { prev.innerHTML = `🏧 Retrait de <b>${esc(money(cents))}</b> : compte −, espèces +${motif ? ' · ' + esc(motif) : ''}`; return; }
+    if (kind === 'depot') { prev.innerHTML = `🏦 Dépôt de <b>${esc(money(cents))}</b> : espèces −, compte +${motif ? ' · ' + esc(motif) : ''}`; return; }
+    const v = cents * Number(sens.get());
+    prev.innerHTML = `${v < 0 ? 'Dépense' : 'Gain'} de <b class="${cls(v)}">${esc(money(Math.abs(v)))}</b>` +
+      `${motif ? ' · ' + esc(motif) : ''} · ${TAG[mode.get()]} ${esc(MODES[mode.get()])}`;
+  }
+  input.addEventListener('input', refresh);
+  amt.addEventListener('input', refresh);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); amt.focus(); } });
+  $('#barForm').addEventListener('submit', e => { e.preventDefault(); if (!$('#btnToday').disabled) save(now()); });
+
+  function save(date) {
+    const kind = sens.get(), isRet = MOVE(kind);
+    const v = isRet ? cents : cents * Number(kind);
+    const k = mkey(date.getFullYear(), date.getMonth() + 1);
+    const id = newId();
+    const op = { j: date.getDate(), m: input.value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : ''), v, p: isRet ? kind : mode.get(), t: hhmm(date), c: Date.now() };
+    setOp(k, id, op);
+    const dl = isoDate(date) === isoDate(now()) ? "aujourd'hui" : `le ${date.getDate()}/${pad(date.getMonth() + 1)}`;
+    toast(`Noté ${dl} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}`, { label: 'Annuler', fn: () => delOp(k, id) });
+    input.value = ''; amt.value = ''; sens.set(-1); $('#other').hidden = true; refresh(); input.focus();
+  }
+  $('#btnToday').addEventListener('click', () => save(now()));
+  $('#btnOther').addEventListener('click', () => {
+    const o = $('#other'); o.hidden = !o.hidden;
+    if (!o.hidden) { const d2 = now(); d2.setDate(d2.getDate() - 1); $('#oDate').value = isoDate(d2); $('#oTime').value = hhmm(now()); }
+  });
+  $$('#other [data-back]').forEach(b => b.addEventListener('click', () => {
+    const d2 = now(); d2.setDate(d2.getDate() - Number(b.dataset.back)); $('#oDate').value = isoDate(d2);
+  }));
+  $('#btnSaveOther').addEventListener('click', () => {
+    const ds = $('#oDate').value; if (!ds) return toast('Choisis une date.');
+    const [y, m, dd] = ds.split('-').map(Number);
+    const [hh, mi] = ($('#oTime').value || '12:00').split(':').map(Number);
+    save(new Date(y, m - 1, dd, hh, mi));
+  });
+  setTimeout(() => input.focus(), 50);
+  return () => { const b = $('.banner', app); const nb = banner(); if ((b ? b.outerHTML : '') !== nb) { if (b) b.remove(); if (nb) $('.top', app).insertAdjacentHTML('afterend', nb); } };
+}
+
+/* =========================================================
+   Tableau du mois (même présentation que l'Excel)
+   ========================================================= */
+function viewTable(app, arg) {
+  const k = /^\d{4}-\d{2}$/.test(arg || '') ? arg : todayK();
+  const [y, m] = kParts(k);
+  // vue compacte : autant de cases par jour que la largeur le permet (3 sur téléphone, jusqu'à 12 sur ordinateur)
+  const visFor = () => Math.max(3, Math.floor((($('#tw')?.clientWidth || window.innerWidth) - 44 - 50 - 96) / 110));
+  let VIS = 3;
+  const savedVue = localStorage.getItem('budget-vue');
+  let compact = savedVue ? savedVue === 'compacte' : true;   // compacte par défaut : rien à faire glisser
+  let barOpen = false;
+  app.innerHTML = `<div data-view="table">${topBar(kLabel(k))}
+    <div class="monthbar">
+      <div class="yearnav"><a href="#/tableau/${y - 1}-${pad(m)}">‹ ${y - 1}</a><span class="y">${y}</span><a href="#/tableau/${y + 1}-${pad(m)}">${y + 1} ›</a></div>
+      <div class="chips">${MOIS.map((n, i) => { const kk = mkey(y, i + 1); return `<a href="#/tableau/${kk}" class="${kk === k ? 'on' : ''} ${kk === todayK() ? 'today' : ''}">${n}</a>`; }).join('')}</div>
+    </div>
+    <div class="tools" id="tools"></div>
+    <div class="tablewrap" id="tw"></div>
+    <div class="monthsum" id="msum"></div>
+    <div class="mbar" id="mbar"></div></div>`;
+  setTimeout(() => { $('.chips a.on', app)?.scrollIntoView({ inline: 'center', block: 'nearest' }); }, 0);
+
+  const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const cellHtml = (o, future) => {
+    const extra = (o.kind === 'rec' ? ' rec' : '') + (o.kind === 'rec' && future ? ' prevu' : '');
+    const title = esc(`${o.m || ''} ${MOVE(o.p) ? money(o.v) : signed(o.v)} · ${MODES[o.p] || ''}${o.t ? ' · ' + o.t : ''}${o.kind === 'rec' ? ' · récurrent' : ''}`);
+    if (compact) return [   // téléphone : le type (💳 💶 🏧) passe à côté du motif pour que le montant tienne en entier
+      `<td class="c${extra}" data-id="${esc(o.id)}" title="${title}"><span class="tag">${TAG[o.p] || ''}</span>${o.kind === 'rec' ? '↻' : ''}${esc(o.m || '')}</td>`,
+      `<td class="c amt ${MOVE(o.p) ? 'ret' : cls(o.v)}${extra}" data-id="${esc(o.id)}" title="${title}">${esc(nf2.format(o.v / 100))}</td>`
+    ];
+    return [
+      `<td class="c${extra}" data-id="${esc(o.id)}" title="${title}">${o.kind === 'rec' ? '↻ ' : ''}${esc(o.m || '')}</td>`,
+      `<td class="c amt ${MOVE(o.p) ? 'ret' : cls(o.v)}${extra}" data-id="${esc(o.id)}" title="${title}"><span class="tag">${TAG[o.p] || ''}</span>${esc(money(o.v))}</td>`
+    ];
+  };
+
+  function draw() {
+    const mo = S.months[k] || {};
+    const list = monthOps(k);
+    const nDays = daysIn(y, m);
+    const byDay = Array.from({ length: nDays + 1 }, () => []);
+    list.forEach(o => { if (o.j >= 1 && o.j <= nDays) byDay[o.j].push(o); });
+    const maxCount = Math.max(0, ...byDay.map(a => a.length));
+    const cols = Math.max(mo.cols || DEFAULT_COLS, maxCount);
+    const todayIso = isoDate(now());
+    VIS = Math.min(visFor(), cols);
+
+    // outils : vue, colonnes, récurrents retirés ce mois-ci
+    const skipped = Object.keys(mo.skip || {}).filter(rid => S.profile.recurrents?.[rid]);
+    $('#tools').innerHTML = `<div class="seg mini" id="vue"><button type="button" class="${compact ? 'on' : ''}" data-v="compacte">Vue compacte</button><button type="button" class="${compact ? '' : 'on'}" data-v="complete">Vue complète (${cols} cases)</button></div>` +
+      (compact && VIS < cols ? '' : `<button type="button" id="addCol">+ Colonne</button>` +
+        (cols > DEFAULT_COLS && maxCount < cols ? `<button type="button" id="rmCol">− Colonne</button>` : '')) +
+      (skipped.length ? `<button type="button" id="restore">${skipped.length} récurrent(s) retiré(s) ce mois-ci · rétablir</button>` : '') +
+      `<span class="legend">💳 carte · 💶 espèces · 🏧 retrait · 🏦 dépôt · ↻ récurrent</span>`;
+    $('#vue').addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      compact = b.dataset.v === 'compacte'; localStorage.setItem('budget-vue', b.dataset.v); draw();
+    });
+    $('#addCol')?.addEventListener('click', () => store.mergeMonth(k, { cols: cols + 1 }));
+    $('#rmCol')?.addEventListener('click', () => store.mergeMonth(k, { cols: Math.max(DEFAULT_COLS, cols - 1) }));
+    $('#restore')?.addEventListener('click', () => restoreSheet(k, skipped));
+
+    let rows = '';
+    for (let d = 1; d <= nDays; d++) {
+      const ops = byDay[d];
+      const c = d % 2 ? 'g' : 'b';
+      const iso = `${y}-${pad(m)}-${pad(d)}`;
+      const future = iso > todayIso;
+      let motifs = '', amts = '';
+      if (compact) {
+        const shown = ops.length <= VIS ? ops : ops.slice(0, VIS - 1);
+        shown.forEach(o => { const [a, b] = cellHtml(o, future); motifs += a; amts += b; });
+        if (ops.length > VIS) motifs += `<td class="c more" rowspan="2" data-more="${d}">+${ops.length - shown.length}<small>voir tout</small></td>`;
+        else for (let i = ops.length; i < VIS; i++) { motifs += `<td class="c" data-day="${d}"></td>`; amts += `<td class="c amt" data-day="${d}"></td>`; }
+      } else {
+        for (let i = 0; i < cols; i++) {
+          const o = ops[i];
+          if (o) { const [a, b] = cellHtml(o, future); motifs += a; amts += b; }
+          else { motifs += `<td class="c" data-day="${d}"></td>`; amts += `<td class="c amt" data-day="${d}"></td>`; }
+        }
+      }
+      const t = totalsOf(ops);
+      const dep = `<span class="${t.all.dep ? 'neg' : 'zero'}">${t.all.dep ? '−' + esc(money(t.all.dep)) : esc(money(0))}</span>`;
+      const gain = `<span class="${t.all.gain ? 'pos' : 'zero'}">${t.all.gain ? '+' + esc(money(t.all.gain)) : esc(money(0))}</span>`;
+      rows += `<tr class="motif ${iso === todayIso ? 'today' : ''}">` +
+        (d === 1 && !compact ? `<td class="mois" rowspan="${nDays * 2}">${esc(MOIS[m - 1].toUpperCase())}</td>` : '') +
+        `<th class="day ${c}" rowspan="2" data-dayx="${d}">LE ${d}</th><th class="lbl ${c}">Motif</th>${motifs}` +
+        (compact
+          ? `<td class="tot1 ${c}" title="Total dépenses le ${d}">${dep}</td></tr><tr class="mont"><th class="lbl ${c}">Montant</th>${amts}<td class="tot1 ${c}" title="Total entrées le ${d}">${gain}</td></tr>`
+          : `<th class="tot r2 ${c}">TOTAL DÉPENSES LE ${d}</th><th class="tot r1 ${c}">TOTAL ENTRÉES LE ${d}</th></tr>` +
+            `<tr class="mont"><th class="lbl ${c}">Montant</th>${amts}` +
+            `<td class="tot v r2 ${c} ${t.all.dep ? 'neg' : ''}">${esc(money(t.all.dep))}</td><td class="tot v r1 ${c} ${t.all.gain ? 'pos' : ''}">${esc(money(t.all.gain))}</td></tr>`);
+    }
+    const tw = $('#tw'); const sx = tw.scrollLeft;
+    const colgroup = compact ? `<colgroup><col class="w-day"><col class="w-lbl">${'<col>'.repeat(VIS)}<col class="w-tot"></colgroup>` : '';
+    const head = compact ? `<thead><tr><th colspan="2"></th><th colspan="${VIS}" class="h-ops">Opérations (montants en €)</th><th class="tot1 h">Total<br>du jour</th></tr></thead>` : '';
+    tw.innerHTML = `<table class="grid ${compact ? 'compact' : ''}">${colgroup}${head}<tbody>${rows}</tbody></table>`;
+    tw.scrollLeft = compact ? 0 : sx;
+
+    // récap du mois : Espèces | Compte | Total
+    const t = totalsOf(list);
+    const cu = cumulBefore(k);
+    const isStart = k === (S.profile.debut || '2027-01');
+    const fin = { esp: cu.esp + t.esp.diff, cb: cu.cb + t.cb.diff };
+    const cell = v => `<td class="${cls(v)}">${esc(money(v))}</td>`;
+    const depCell = v => `<td class="${v ? 'neg' : ''}">${esc(money(v))}</td>`;
+    const gainCell = v => `<td class="${v ? 'pos' : ''}">${esc(money(v))}</td>`;
+    const cumulRow = isStart
+      ? `<tr><th>Solde de départ<div class="note">L'argent que tu avais au début. À remplir une seule fois.</div></th>
+          <td><input inputmode="decimal" id="sEsp" value="${(S.profile.soldeEsp || 0) / 100}" aria-label="Solde de départ espèces"></td>
+          <td><input inputmode="decimal" id="sCpt" value="${(S.profile.soldeCpt || 0) / 100}" aria-label="Solde de départ compte"></td>
+          ${cell(cu.esp + cu.cb)}</tr>`
+      : `<tr><th>Report des mois précédents</th>${cell(cu.esp)}${cell(cu.cb)}${cell(cu.esp + cu.cb)}</tr>`;
+    $('#msum').innerHTML = `<table class="sum">
+      <thead><tr><th style="text-align:left">TOTAL MOIS</th><th>Espèces</th><th>Compte</th><th>Total</th></tr></thead>
+      <tbody>
+        <tr><th>Pertes</th>${depCell(t.esp.dep)}${depCell(t.cb.dep)}${depCell(t.all.dep)}</tr>
+        <tr><th>Gains</th>${gainCell(t.esp.gain)}${gainCell(t.cb.gain)}${gainCell(t.all.gain)}</tr>
+        <tr><th>Retraits<div class="note">Du compte vers les espèces.</div></th>${cell(t.ret)}${cell(-t.ret)}${cell(0)}</tr>
+        <tr><th>Dépôts<div class="note">Des espèces vers le compte.</div></th>${cell(-t.depot)}${cell(t.depot)}${cell(0)}</tr>
+        <tr class="hl"><th>Différence du mois</th>${cell(t.esp.diff)}${cell(t.cb.diff)}${cell(t.all.diff)}</tr>
+        ${cumulRow}
+        <tr class="final"><th>Solde fin de mois</th>${cell(fin.esp)}${cell(fin.cb)}${cell(fin.esp + fin.cb)}</tr>
+      </tbody></table>`;
+    const bindSolde = (id, field) => {
+      const el = $('#' + id); if (!el) return;
+      el.addEventListener('change', () => {
+        const v = parseAmount(el.value || '0');
+        if (v == null) { toast('Montant non reconnu.'); el.value = (S.profile[field] || 0) / 100; return; }
+        store.mergeProfile({ [field]: v });
+      });
+    };
+    bindSolde('sEsp', 'soldeEsp'); bindSolde('sCpt', 'soldeCpt');
+
+    // barre figée en bas : Pertes · Gains · Solde, détail au toucher
+    const solde = fin.esp + fin.cb;
+    $('#mbar').innerHTML = `
+      <div class="mbar-detail" ${barOpen ? '' : 'hidden'}>
+        <table><thead><tr><th></th><th>💶 Espèces</th><th>💳 Compte</th><th>Total</th></tr></thead><tbody>
+          <tr><th>Pertes</th>${depCell(t.esp.dep)}${depCell(t.cb.dep)}${depCell(t.all.dep)}</tr>
+          <tr><th>Gains</th>${gainCell(t.esp.gain)}${gainCell(t.cb.gain)}${gainCell(t.all.gain)}</tr>
+          ${t.ret ? `<tr><th>Retraits</th>${cell(t.ret)}${cell(-t.ret)}${cell(0)}</tr>` : ''}
+          ${t.depot ? `<tr><th>Dépôts</th>${cell(-t.depot)}${cell(t.depot)}${cell(0)}</tr>` : ''}
+          <tr><th>Solde</th>${cell(fin.esp)}${cell(fin.cb)}${cell(solde)}</tr>
+        </tbody></table>
+      </div>
+      <button type="button" class="mbar-main" aria-expanded="${barOpen}">
+        <span><small>Pertes</small><b class="${t.all.dep ? 'neg' : ''}">${esc(money(t.all.dep))}</b></span>
+        <span><small>Gains</small><b class="${t.all.gain ? 'pos' : ''}">${esc(money(t.all.gain))}</b></span>
+        <span><small>Solde</small><b class="${cls(solde)}">${esc(money(solde))}</b></span>
+        <i>${barOpen ? '▾' : '▴'}</i>
+      </button>`;
+    $('#mbar .mbar-main').addEventListener('click', () => { barOpen = !barOpen; draw(); });
+  }
+
+  $('#tw').addEventListener('click', e => {
+    const dayTh = e.target.closest('[data-dayx]');
+    if (dayTh) return daySheet(k, Number(dayTh.dataset.dayx));
+    const td = e.target.closest('td.c'); if (!td) return;
+    if (td.dataset.more) return daySheet(k, Number(td.dataset.more));
+    if (td.dataset.day) return opSheet({ k, day: Number(td.dataset.day) });
+    const id = td.dataset.id;
+    if (id.startsWith('r:')) return recOccurrenceSheet(k, id.slice(2));
+    const op = S.months[k]?.ops?.[id]; if (op) opSheet({ k, id, op });
+  });
+  draw();
+  // si la fenêtre change de taille (rotation du téléphone, fenêtre agrandie), on recalcule le nombre de cases
+  let rz;
+  const onResize = () => { clearTimeout(rz); rz = setTimeout(() => { if (!$('#tw')) return window.removeEventListener('resize', onResize); if (compact && visFor() !== VIS) draw(); }, 150); };
+  window.addEventListener('resize', onResize);
+  return () => { if (document.activeElement?.closest?.('#msum input')) return; draw(); };
+}
+
+/* ---------- fenêtre : toutes les opérations d'un jour ---------- */
+function daySheet(k, d) {
+  const [y, m] = kParts(k);
+  const ops = monthOps(k).filter(o => o.j === d);
+  const t = totalsOf(ops);
+  const date = new Date(y, m - 1, d);
+  openSheet(`<h2>${esc(JOURS[date.getDay()])} ${d} ${esc(MOIS[m - 1].toLowerCase())}</h2>
+    <div class="sub">Dépenses <b class="neg">${esc(money(t.all.dep))}</b> · Entrées <b class="pos">${esc(money(t.all.gain))}</b></div>
+    <div class="card" style="margin:0"><div class="list">${ops.length ? ops.map(o => `<button type="button" class="item rowbtn" data-id="${esc(o.id)}">
+      <span class="main"><span class="t">${o.kind === 'rec' ? '↻ ' : ''}${esc(o.m || 'Sans motif')}</span><span class="s">${TAG[o.p] || ''} ${esc(MODES[o.p] || '')}${o.t ? ' · ' + esc(o.t) : ''}</span></span>
+      <span class="amt ${MOVE(o.p) ? 'ret' : cls(o.v)}">${esc(MOVE(o.p) ? money(o.v) : signed(o.v))}</span></button>`).join('') : '<div class="empty">Aucune opération ce jour-là.</div>'}</div></div>
+    <button class="btn primary" id="dAdd">+ Ajouter une opération ce jour</button>
+    <button class="btn" data-close>Fermer</button>`, p => {
+    $('#dAdd', p).addEventListener('click', () => opSheet({ k, day: d }));
+    $$('[data-id]', p).forEach(b => b.addEventListener('click', () => {
+      const id = b.dataset.id;
+      if (id.startsWith('r:')) return recOccurrenceSheet(k, id.slice(2));
+      const op = S.months[k]?.ops?.[id]; if (op) opSheet({ k, id, op });
+    }));
+  });
+}
+
+
+function restoreSheet(k, rids) {
+  openSheet(`<h2>Récurrents retirés en ${esc(kLabel(k))}</h2>
+    <div class="stack">${rids.map(rid => { const r = S.profile.recurrents[rid]; return `<div class="item"><div class="main"><div class="t">${esc(r.m)}</div><div class="s">${esc(signed(r.v))} · ${TAG[r.p]}</div></div><button class="btn small" data-r="${esc(rid)}">Rétablir</button></div>`; }).join('')}</div>
+    <button class="btn" data-close>Fermer</button>`, p => {
+    $$('[data-r]', p).forEach(b => b.addEventListener('click', () => { store.mergeMonth(k, { skip: { [b.dataset.r]: DEL } }); closeSheet(); toast('Rétabli pour ce mois.'); }));
+  });
+}
+
+/* ---------- fenêtre : ajouter / modifier une opération ---------- */
+function opSheet({ k, id, op, day, fromRec }) {
+  const [y, m] = kParts(k);
+  const o = op || { j: day || 1, m: '', v: -0, p: localStorage.getItem('budget-mode') || 'cb', t: id ? '' : hhmm(now()) };
+  const dateVal = `${y}-${pad(m)}-${pad(o.j)}`;
+  const isNew = !id;
+  openSheet(`<h2>${isNew ? (fromRec ? 'Modifier pour ce mois-ci seulement' : 'Ajouter') : 'Modifier'}</h2>
+    <div class="form">
+      <label>Motif<input id="fM" type="text" value="${esc(o.m)}" placeholder="Ex : Courses"></label>
+      <label>Montant<input id="fV" type="text" inputmode="decimal" value="${o.v ? esc((Math.abs(o.v) / 100).toFixed(2).replace('.', ',')) : ''}" placeholder="0,00"></label>
+      ${segHtml('fs', fromRec ? [[-1, '− Dépense'], [1, '+ Gain']] : [[-1, '− Dépense'], [1, '+ Gain'], ['ret', '🏧 Retrait'], ['depot', '🏦 Dépôt']], MOVE(o.p) ? o.p : o.v > 0 ? 1 : -1, 'sens four')}
+      ${segHtml('fp', [['cb', '💳 Carte bancaire'], ['esp', '💶 Espèces']], MOVE(o.p) ? (localStorage.getItem('budget-mode') || 'cb') : o.p)}
+      <div class="row"><label>Date<input id="fD" type="date" value="${dateVal}"></label><label>Heure<input id="fT" type="time" value="${esc(o.t || '')}"></label></div>
+      <div class="err" id="fErr"></div>
+    </div>
+    <button class="btn primary" id="fSave">Enregistrer</button>
+    ${isNew ? '' : '<button class="btn danger" id="fDel">Supprimer</button>'}
+    <button class="btn" data-close>Annuler</button>`, p => {
+    const fpEl = $('[data-seg="fp"]', p);
+    const fs = bindSeg(p, 'fs', v => { fpEl.hidden = MOVE(v); }), fp = bindSeg(p, 'fp');
+    fpEl.hidden = MOVE(fs.get());
+    $('#fV', p).addEventListener('input', e => { const s = e.target.value.trim(); if (s.startsWith('-') || s.startsWith('−')) fs.set(-1); else if (s.startsWith('+')) fs.set(1); });
+    if (isNew) setTimeout(() => $(o.m ? '#fV' : '#fM', p).focus(), 60);
+    $('#fSave', p).addEventListener('click', () => {
+      const a = parseAmount($('#fV', p).value);
+      if (a == null || a === 0) { $('#fErr', p).textContent = 'Indique un montant, ex : 12,50'; return; }
+      const ds = $('#fD', p).value; if (!ds) { $('#fErr', p).textContent = 'Choisis une date.'; return; }
+      const [ny, nm, nd] = ds.split('-').map(Number);
+      const nk = mkey(ny, nm);
+      const kind = fs.get(), isRet = MOVE(kind);
+      const nop = { j: nd, m: $('#fM', p).value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : ''), v: isRet ? Math.abs(a) : Math.abs(a) * Number(kind), p: isRet ? kind : fp.get(), t: $('#fT', p).value || '', c: op?.c || Date.now() };
+      const nid = id || newId();
+      if (id && nk !== k) delOp(k, id);
+      setOp(nk, nid, nop);
+      if (fromRec) store.mergeMonth(k, { skip: { [fromRec]: true } });
+      closeSheet();
+      toast(isNew ? 'Ajouté.' : 'Modifié.');
+    });
+    $('#fDel', p)?.addEventListener('click', () => {
+      const saved = { ...op };
+      delOp(k, id); closeSheet();
+      toast('Supprimé.', { label: 'Annuler', fn: () => setOp(k, id, saved) });
+    });
+  });
+}
+
+/* ---------- fenêtre : clic sur un récurrent dans le tableau ---------- */
+function recOccurrenceSheet(k, rid) {
+  const r = S.profile.recurrents?.[rid]; if (!r) return;
+  openSheet(`<h2>↻ ${esc(r.m)}</h2><div class="sub">${esc(signed(r.v))} · ${TAG[r.p]} ${esc(MODES[r.p])} · le ${r.j} de chaque mois</div>
+    <div class="stack">
+      <button class="btn" id="rEdit">Modifier pour ${esc(kLabel(k))} seulement</button>
+      <button class="btn" id="rSkip">Retirer de ${esc(kLabel(k))} seulement</button>
+      <a class="btn" style="text-align:center;text-decoration:none" href="#/recurrents">Gérer les dépenses récurrentes</a>
+      <button class="btn" data-close>Fermer</button>
+    </div>`, p => {
+    $('#rSkip', p).addEventListener('click', () => {
+      store.mergeMonth(k, { skip: { [rid]: true } }); closeSheet();
+      toast(`Retiré de ${kLabel(k)}.`, { label: 'Annuler', fn: () => store.mergeMonth(k, { skip: { [rid]: DEL } }) });
+    });
+    $('#rEdit', p).addEventListener('click', () => {
+      opSheet({ k, op: { j: recDay(r, k), m: r.m, v: r.v, p: r.p, t: '' }, fromRec: rid });
+    });
+  });
+}
+
+/* =========================================================
+   Page Récurrents
+   ========================================================= */
+function viewRecurrents(app) {
+  app.innerHTML = `<div data-view="rec">${topBar('Dépenses récurrentes')}
+    <div class="page rec-grid">
+      <div class="card"><h2>Ajouter un récurrent</h2>
+        <p>Abonnement, loyer, salaire… Il s'ajoute tout seul à chaque mois, à partir du mois choisi.</p>
+        <div class="form" id="recForm">
+          <label>Motif<input id="rM" type="text" placeholder="Ex : Netflix"></label>
+          <div class="row"><label>Montant<input id="rV" type="text" inputmode="decimal" placeholder="0,00"></label>
+            <label>Le … de chaque mois<input id="rJ" type="number" min="1" max="31" inputmode="numeric" value="1"></label></div>
+          ${segHtml('rs', [[-1, '− Dépense'], [1, '+ Gain']], -1, 'sens')}
+          ${segHtml('rp', [['cb', '💳 Carte bancaire'], ['esp', '💶 Espèces']], 'cb')}
+          <label>À partir de</label>${mpHtml('rD', todayK() < (S.profile.debut || '2027-01') ? S.profile.debut : todayK())}
+          <div class="err" id="rErr"></div>
+          <button class="btn primary" id="rAdd" type="button">Ajouter</button>
+        </div>
+      </div>
+      <div class="card"><h2>En cours</h2><div class="list" id="recOn"></div></div>
+      <div class="card"><h2>Terminés</h2><p>Ils restent visibles dans les mois où ils comptaient.</p><div class="list" id="recOff"></div></div>
+    </div></div>`;
+  const [from, to] = monthRange();
+  const rs = bindSeg(app, 'rs'), rp = bindSeg(app, 'rp');
+  $('#rAdd').addEventListener('click', () => {
+    const a = parseAmount($('#rV').value);
+    const j = Math.min(31, Math.max(1, parseInt($('#rJ').value, 10) || 1));
+    if (!$('#rM').value.trim()) return void ($('#rErr').textContent = 'Indique un motif.');
+    if (a == null || a === 0) return void ($('#rErr').textContent = 'Indique un montant, ex : 13,49');
+    const id = newId();
+    store.mergeProfile({ recurrents: { [id]: { m: $('#rM').value.trim(), v: Math.abs(a) * Number(rs.get()), p: rp.get(), j, debut: $('#rD').value, fin: null } } });
+    $('#rM').value = ''; $('#rV').value = ''; $('#rErr').textContent = '';
+    toast('Récurrent ajouté.');
+  });
+
+  function draw() {
+    const all = Object.entries(S.profile.recurrents || {});
+    const t = todayK();
+    const on = all.filter(([, r]) => !r.fin || r.fin >= t).sort((a, b) => a[1].j - b[1].j);
+    const off = all.filter(([, r]) => r.fin && r.fin < t);
+    const line = ([id, r], ended) => `<div class="item"><div class="main"><div class="t">${esc(r.m)}</div>
+      <div class="s">${TAG[r.p]} le ${r.j} · ${ended || r.fin ? `${esc(kShort(r.debut))} → ${esc(kShort(r.fin))}` : `depuis ${esc(kShort(r.debut))}`}</div></div>
+      <div class="amt ${cls(r.v)}">${esc(signed(r.v))}</div>
+      <button class="btn small" data-act="${ended ? 'resume' : 'edit'}" data-id="${esc(id)}">${ended ? 'Reprendre' : 'Gérer'}</button></div>`;
+    $('#recOn').innerHTML = on.length ? on.map(x => line(x, false)).join('') : '<div class="empty">Aucun pour le moment.</div>';
+    $('#recOff').innerHTML = off.length ? off.map(x => line(x, true)).join('') : '<div class="empty">Aucun.</div>';
+  }
+  app.addEventListener('click', e => {
+    const b = e.target.closest('[data-act]'); if (!b) return;
+    const r = S.profile.recurrents?.[b.dataset.id]; if (!r) return;
+    if (b.dataset.act === 'edit') recManageSheet(b.dataset.id, r);
+    if (b.dataset.act === 'resume') {
+      store.mergeProfile({ recurrents: { [b.dataset.id]: { fin: null } } });
+      toast('Repris : il compte de nouveau chaque mois.');
+    }
+  });
+  draw();
+  return draw;
+}
+
+function recManageSheet(id, r) {
+  const [from, to] = monthRange();
+  const t = todayK();
+  const startDefault = r.debut > t ? r.debut : t;
+  openSheet(`<h2>${esc(r.m)}</h2><div class="sub">${esc(signed(r.v))} · ${TAG[r.p]} ${esc(MODES[r.p])} · le ${r.j} de chaque mois · depuis ${esc(kShort(r.debut))}</div>
+    <div class="card"><h2>Modifier</h2>
+      <div class="form">
+        <label>Motif<input id="eM" type="text" value="${esc(r.m)}"></label>
+        <div class="row"><label>Montant<input id="eV" type="text" inputmode="decimal" value="${esc((Math.abs(r.v) / 100).toFixed(2).replace('.', ','))}"></label>
+          <label>Le … du mois<input id="eJ" type="number" min="1" max="31" value="${r.j}"></label></div>
+        ${segHtml('es', [[-1, '− Dépense'], [1, '+ Gain']], r.v > 0 ? 1 : -1, 'sens')}
+        ${segHtml('ep', [['cb', '💳 Carte bancaire'], ['esp', '💶 Espèces']], r.p)}
+        <label>Appliquer à partir de</label>${mpHtml('eFrom', startDefault, r.debut)}
+        <p style="margin:0">Les mois d'avant gardent l'ancien montant.</p>
+        <div class="err" id="eErr"></div>
+        <button class="btn primary" id="eSave">Enregistrer la modification</button>
+      </div></div>
+    <div class="card"><h2>Arrêter</h2>
+      <div class="form">
+        <label>Dernier mois où il compte</label>${mpHtml('eFin', r.fin || (t < r.debut ? r.debut : t), r.debut)}
+        <p style="margin:0">Les mois passés ne bougent pas. Il disparaît seulement des mois suivants.</p>
+        <button class="btn" id="eStop">Arrêter après ce mois</button>
+      </div></div>
+    <button class="btn danger" id="eDelAll">Supprimer complètement (même des mois passés)</button>
+    <button class="btn" data-close>Fermer</button>`, p => {
+    const es = bindSeg(p, 'es'), ep = bindSeg(p, 'ep');
+    $('#eSave', p).addEventListener('click', () => {
+      const a = parseAmount($('#eV', p).value);
+      if (a == null || a === 0) { $('#eErr', p).textContent = 'Montant non reconnu.'; return; }
+      const nr = { m: $('#eM', p).value.trim() || r.m, v: Math.abs(a) * Number(es.get()), p: ep.get(), j: Math.min(31, Math.max(1, parseInt($('#eJ', p).value, 10) || r.j)) };
+      const fromK = $('#eFrom', p).value;
+      if (fromK <= r.debut) {
+        store.mergeProfile({ recurrents: { [id]: nr } });           // aucun mois passé concerné
+      } else {
+        const nid = newId();                                         // on coupe en deux : l'ancien s'arrête, le nouveau commence
+        store.mergeProfile({ recurrents: { [id]: { fin: prevK(fromK) }, [nid]: { ...nr, debut: fromK, fin: r.fin && r.fin >= fromK ? r.fin : null } } });
+      }
+      closeSheet(); toast('Modifié à partir de ' + kLabel(fromK) + '.');
+    });
+    $('#eStop', p).addEventListener('click', () => {
+      const fin = $('#eFin', p).value;
+      store.mergeProfile({ recurrents: { [id]: { fin } } });
+      closeSheet(); toast(`Arrêté après ${kLabel(fin)}.`, { label: 'Annuler', fn: () => store.mergeProfile({ recurrents: { [id]: { fin: r.fin ?? null } } }) });
+    });
+    $('#eDelAll', p).addEventListener('click', () => {
+      const b = $('#eDelAll', p);
+      if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Confirmer : supprimer de TOUS les mois'; return; }
+      store.mergeProfile({ recurrents: { [id]: DEL } });
+      closeSheet(); toast('Supprimé de tous les mois.', { label: 'Annuler', fn: () => store.mergeProfile({ recurrents: { [id]: r } }) });
+    });
+  });
+}
+
+/* =========================================================
+   Récap de l'année
+   ========================================================= */
+function viewRecap(app, arg) {
+  const y = /^\d{4}$/.test(arg || '') ? Number(arg) : Number(todayK().slice(0, 4));
+  app.innerHTML = `<div data-view="recap">${topBar('Récap ' + y)}
+    <div class="monthbar"><div class="yearnav"><a href="#/recap/${y - 1}">‹ ${y - 1}</a><span class="y">${y}</span><a href="#/recap/${y + 1}">${y + 1} ›</a></div></div>
+    <div class="page wide"><div id="rc"></div><button class="btn" id="xlsBtn" style="width:100%;margin-top:14px">⬇︎ Exporter ${y} en Excel</button></div></div>`;
+  $('#xlsBtn').addEventListener('click', exportBtn(y));
+  const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const num = c => nf2.format((c || 0) / 100);
+  const dep = v => `<td class="${v ? 'neg' : ''}">${esc(num(v))}</td>`;
+  const gain = v => `<td class="${v ? 'pos' : ''}">${esc(num(v))}</td>`;
+  const dif = v => `<td class="${cls(v)}">${esc(num(v))}</td>`;
+  const trio = (x, grp) => `<td class="grp ${x.gain ? 'pos' : ''}">${esc(num(x.gain))}</td>${dep(x.dep)}${dif(x.diff)}`;
+
+  // carte d'un mois (téléphone)
+  const card = (title, link, t, fin) => (link && !t.all.gain && !t.all.dep && !t.ret && !t.depot)
+    ? `<a class="mempty" href="${link}"><span>${esc(title)}</span><span>aucune opération · solde ${esc(money(fin.esp + fin.cb))} ›</span></a>`
+    : `<div class="mcard">
+      <div class="mh">${link ? `<a href="${link}">${esc(title)} ›</a>` : `<b>${esc(title)}</b>`}
+        ${fin ? `<span>Solde <b class="${cls(fin.esp + fin.cb)}">${esc(money(fin.esp + fin.cb))}</b></span>` : ''}</div>
+      <table class="mini"><thead><tr><th></th><th>Gains</th><th>Dépenses</th><th>Diff.</th></tr></thead><tbody>
+        <tr><th>💶 Espèces</th>${gain(t.esp.gain)}${dep(t.esp.dep)}${dif(t.esp.diff)}</tr>
+        <tr><th>💳 Compte</th>${gain(t.cb.gain)}${dep(t.cb.dep)}${dif(t.cb.diff)}</tr>
+        <tr class="t"><th>Total</th>${gain(t.all.gain)}${dep(t.all.dep)}${dif(t.all.diff)}</tr>
+      </tbody></table>
+      ${t.ret || t.depot || fin ? `<div class="ms">${t.ret || t.depot ? `${t.ret ? `🏧 Retraits : ${esc(money(t.ret))}` : ''}${t.ret && t.depot ? ' · ' : ''}${t.depot ? `🏦 Dépôts : ${esc(money(t.depot))}` : ''} (déjà comptés dans les diff.)` : ''}${(t.ret || t.depot) && fin ? '<br>' : ''}${fin ? `Fin de mois : espèces <b class="${cls(fin.esp)}">${esc(money(fin.esp))}</b> · compte <b class="${cls(fin.cb)}">${esc(money(fin.cb))}</b>` : ''}</div>` : ''}
+    </div>`;
+
+  function draw() {
+    let rows = '', cards = '';
+    const tot = { esp: { dep: 0, gain: 0, diff: 0 }, cb: { dep: 0, gain: 0, diff: 0 }, all: { dep: 0, gain: 0, diff: 0 }, ret: 0, depot: 0 };
+    let lastFin = null;
+    const debut = S.profile.debut || '2027-01';
+    for (let m = 1; m <= 12; m++) {
+      const k = mkey(y, m);
+      const t = totalsOf(monthOps(k));
+      for (const x of ['esp', 'cb', 'all']) for (const f of ['dep', 'gain', 'diff']) tot[x][f] += t[x][f];
+      tot.ret += t.ret; tot.depot += t.depot;
+      const cu = cumulBefore(k);
+      const fin = { esp: cu.esp + t.esp.diff, cb: cu.cb + t.cb.diff };
+      if (k >= debut && k <= todayK()) lastFin = fin;
+      rows += `<tr class="${k === todayK() ? 'now' : ''}"><th><a href="#/tableau/${k}">${MOIS[m - 1]}</a></th>${trio(t.esp)}${trio(t.cb)}${trio(t.all)}<td class="grp ret">${esc(num(t.ret))}</td><td class="ret">${esc(num(t.depot))}</td>
+        <td class="grp ${cls(fin.esp)}">${esc(num(fin.esp))}</td>${dif(fin.cb)}<td class="${cls(fin.esp + fin.cb)}"><b>${esc(num(fin.esp + fin.cb))}</b></td></tr>`;
+      cards += card(MOIS[m - 1], `#/tableau/${k}`, t, fin);
+    }
+    const lf = lastFin || cumulBefore(mkey(y, 1));
+    $('#rc').innerHTML = `
+      <div class="kpis">
+        <div class="kpi"><div class="k">💶 Espèces</div><div class="v ${cls(lf.esp)}">${esc(money(lf.esp))}</div></div>
+        <div class="kpi"><div class="k">💳 Compte</div><div class="v ${cls(lf.cb)}">${esc(money(lf.cb))}</div></div>
+        <div class="kpi"><div class="k">Total</div><div class="v ${cls(lf.esp + lf.cb)}">${esc(money(lf.esp + lf.cb))}</div></div>
+      </div>
+      <p class="hint">Soldes ${y === Number(todayK().slice(0, 4)) ? 'à ce jour (fin du mois en cours)' : 'en fin d\'année'}. Montants en euros.</p>
+      <div class="recapwrap desk"><table class="recap">
+        <colgroup><col class="cm">${'<col>'.repeat(14)}</colgroup>
+        <thead><tr><th rowspan="2">Mois</th><th colspan="3" class="grp">💶 Espèces</th><th colspan="3" class="grp">💳 Compte</th><th colspan="3" class="grp">Total</th><th rowspan="2" class="grp">🏧 Retraits</th><th rowspan="2">🏦 Dépôts</th><th colspan="3" class="grp">Solde fin de mois</th></tr>
+        <tr><th class="grp">Gains</th><th>Dépenses</th><th>Diff.</th><th class="grp">Gains</th><th>Dépenses</th><th>Diff.</th><th class="grp">Gains</th><th>Dépenses</th><th>Diff.</th><th class="grp">Espèces</th><th>Compte</th><th>Total</th></tr></thead>
+        <tbody>${rows}<tr class="total"><th>Année ${y}</th>${trio(tot.esp)}${trio(tot.cb)}${trio(tot.all)}<td class="grp ret">${esc(num(tot.ret))}</td><td class="ret">${esc(num(tot.depot))}</td><td class="grp ${cls(lf.esp)}">${esc(num(lf.esp))}</td>${dif(lf.cb)}<td class="${cls(lf.esp + lf.cb)}"><b>${esc(num(lf.esp + lf.cb))}</b></td></tr></tbody>
+      </table></div>
+      <div class="cards mob">${card('Année ' + y, '', tot, lf)}${cards}</div>`;
+  }
+  draw();
+  return draw;
+}
+
+/* =========================================================
+   Export Excel (même présentation que le tableau d'origine)
+   ========================================================= */
+function loadExcelJS() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  return new Promise((res, rej) => {
+    const sc = document.createElement('script');
+    sc.src = 'lib/exceljs.min.js';
+    sc.onload = () => res(window.ExcelJS);
+    sc.onerror = () => rej(new Error('Bibliothèque Excel introuvable (connexion ?)'));
+    document.head.appendChild(sc);
+  });
+}
+
+async function exportExcel(y) {
+  toast('Préparation du fichier Excel…');
+  const ExcelJS = await loadExcelJS();
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Mon budget';
+  const C = { slate: 'FFD6DCE4', green: 'FFE2EFDA', blue: 'FFDDEBF7', red: 'FFC00000', pos: 'FF00B050', ret: 'FF44546A', grey: 'FFF1F4F8' };
+  const EUR = '#,##0.00\\ "€";-#,##0.00\\ "€"';
+  const thin = { style: 'thin', color: { argb: 'FFB4BCC8' } };
+  const border = { top: thin, left: thin, bottom: thin, right: thin };
+  const fill = argb => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+  const colorOf = v => (v < 0 ? C.red : v > 0 ? C.pos : undefined);
+  const setMoney = (cell, cents, forceColor) => {
+    cell.value = (cents || 0) / 100; cell.numFmt = EUR;
+    const col = forceColor || colorOf(cents);
+    const f = { ...(cell.font || {}) }; delete f.color; if (col) f.color = { argb: col };
+    cell.font = f;
+  };
+
+  for (let m = 1; m <= 12; m++) {
+    const k = mkey(y, m);
+    const ws = wb.addWorksheet(`${MOIS[m - 1]} ${y}`, { views: [{ state: 'frozen', xSplit: 3 }] });
+    const nDays = daysIn(y, m);
+    const list = monthOps(k);
+    const byDay = Array.from({ length: nDays + 1 }, () => []);
+    list.forEach(o => { if (o.j >= 1 && o.j <= nDays) byDay[o.j].push(o); });
+    const cols = Math.max((S.months[k] || {}).cols || DEFAULT_COLS, ...byDay.map(a => a.length));
+    const first = 4, totD = first + cols, totE = totD + 1;
+    ws.getColumn(1).width = 11; ws.getColumn(2).width = 9; ws.getColumn(3).width = 10;
+    for (let c = first; c < totD; c++) ws.getColumn(c).width = 20;
+    ws.getColumn(totD).width = 22; ws.getColumn(totE).width = 22;
+
+    ws.mergeCells(1, 1, nDays * 2, 1);
+    const a1 = ws.getCell(1, 1);
+    a1.value = MOIS[m - 1].toUpperCase();
+    a1.font = { size: 48 }; a1.alignment = { textRotation: 90, vertical: 'middle', horizontal: 'center' };
+    a1.fill = fill(C.slate); a1.border = border;
+
+    for (let d = 1; d <= nDays; d++) {
+      const r = d * 2 - 1, bg = fill(d % 2 ? C.green : C.blue);
+      ws.mergeCells(r, 2, r + 1, 2);
+      const b = ws.getCell(r, 2); b.value = `LE ${d}`; b.fill = bg; b.border = border; b.alignment = { vertical: 'middle', horizontal: 'center' };
+      [['Motif', r], ['Montant', r + 1]].forEach(([txt, rr]) => { const c = ws.getCell(rr, 3); c.value = txt; c.fill = bg; c.border = border; c.alignment = { horizontal: 'center' }; });
+      for (let i = 0; i < cols; i++) {
+        const o = byDay[d][i];
+        const cm = ws.getCell(r, first + i), cv = ws.getCell(r + 1, first + i);
+        cm.border = border; cv.border = border; cv.numFmt = EUR;
+        if (!o) continue;
+        cm.value = `${TAG[o.p] || ''} ${o.kind === 'rec' ? '↻ ' : ''}${o.m || ''}`.trim();
+        setMoney(cv, o.v, MOVE(o.p) ? C.ret : undefined);
+        cv.alignment = { horizontal: 'right' };
+      }
+      const t = totalsOf(byDay[d]);
+      const hd = ws.getCell(r, totD), he = ws.getCell(r, totE), vd = ws.getCell(r + 1, totD), ve = ws.getCell(r + 1, totE);
+      hd.value = `TOTAL DEPENSES LE ${d}`; he.value = `TOTAL ENTREES LE ${d}`;
+      [hd, he, vd, ve].forEach(c => { c.fill = bg; c.border = border; c.alignment = { horizontal: 'center' }; });
+      setMoney(vd, t.all.dep, t.all.dep ? C.red : undefined); setMoney(ve, t.all.gain);
+    }
+
+    // récap du mois : Espèces | Compte | Total
+    const t = totalsOf(list), cu = cumulBefore(k);
+    const isStart = k === (S.profile.debut || '2027-01');
+    const fin = { esp: cu.esp + t.esp.diff, cb: cu.cb + t.cb.diff };
+    const L = totD - 1, base = nDays * 2 + 2;
+    const rowsSum = [
+      ['TOTAL MOIS', 'Espèces', 'Compte', 'Total'],
+      ['Pertes', [t.esp.dep, C.red], [t.cb.dep, C.red], [t.all.dep, C.red]],
+      ['Gains', t.esp.gain, t.cb.gain, t.all.gain],
+      ['Retraits (compte → espèces)', t.ret, -t.ret, 0],
+      ['Dépôts (espèces → compte)', -t.depot, t.depot, 0],
+      ['Différence du mois', t.esp.diff, t.cb.diff, t.all.diff],
+      [isStart ? 'Solde de départ' : 'Report des mois précédents', cu.esp, cu.cb, cu.esp + cu.cb],
+      ['Solde fin de mois', fin.esp, fin.cb, fin.esp + fin.cb]
+    ];
+    rowsSum.forEach((row, i) => {
+      row.forEach((val, j) => {
+        const c = ws.getCell(base + i, L + j);
+        c.border = border;
+        if (i === 0 || j === 0) { c.value = val; c.font = { bold: true }; if (i === 0) c.fill = fill(C.slate); return; }
+        if (Array.isArray(val)) setMoney(c, val[0], val[0] ? val[1] : undefined); else setMoney(c, val);
+        if (i === rowsSum.length - 1) { c.font = { ...c.font, bold: true }; c.fill = fill(C.grey); }
+      });
+    });
+  }
+
+  // feuille Récap
+  const rs = wb.addWorksheet(`Récap ${y}`, { views: [{ state: 'frozen', xSplit: 1, ySplit: 2 }] });
+  const head1 = ['Mois', 'Espèces', '', '', 'Compte', '', '', 'Total', '', '', 'Retraits', 'Dépôts', 'Solde fin de mois', '', ''];
+  const head2 = ['', 'Gains', 'Dépenses', 'Diff.', 'Gains', 'Dépenses', 'Diff.', 'Gains', 'Dépenses', 'Diff.', 'compte → espèces', 'espèces → compte', 'Espèces', 'Compte', 'Total'];
+  rs.addRow(head1); rs.addRow(head2);
+  [[1, 1, 2, 1], [1, 2, 1, 4], [1, 5, 1, 7], [1, 8, 1, 10], [1, 13, 1, 15]].forEach(([r1, c1, r2, c2]) => rs.mergeCells(r1, c1, r2, c2));
+  [1, 2].forEach(r => rs.getRow(r).eachCell({ includeEmpty: true }, c => { c.font = { bold: true }; c.fill = fill(C.slate); c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.border = border; }));
+  rs.getColumn(1).width = 14; for (let c = 2; c <= 15; c++) rs.getColumn(c).width = 13;
+  const tot = { esp: { dep: 0, gain: 0, diff: 0 }, cb: { dep: 0, gain: 0, diff: 0 }, all: { dep: 0, gain: 0, diff: 0 }, ret: 0, depot: 0 };
+  for (let m = 1; m <= 12; m++) {
+    const k = mkey(y, m), t = totalsOf(monthOps(k)), cu = cumulBefore(k);
+    const fin = { esp: cu.esp + t.esp.diff, cb: cu.cb + t.cb.diff };
+    for (const x of ['esp', 'cb', 'all']) for (const f of ['dep', 'gain', 'diff']) tot[x][f] += t[x][f];
+    tot.ret += t.ret; tot.depot += t.depot;
+    const vals = [t.esp.gain, t.esp.dep, t.esp.diff, t.cb.gain, t.cb.dep, t.cb.diff, t.all.gain, t.all.dep, t.all.diff, t.ret, t.depot, fin.esp, fin.cb, fin.esp + fin.cb];
+    const row = rs.addRow([MOIS[m - 1]]);
+    vals.forEach((v, i) => { const c = row.getCell(i + 2); setMoney(c, v, i === 9 || i === 10 ? C.ret : ([1, 4, 7].includes(i) && v ? C.red : undefined)); c.border = border; });
+    row.getCell(1).border = border; row.getCell(1).font = { bold: true };
+  }
+  const tv = [tot.esp.gain, tot.esp.dep, tot.esp.diff, tot.cb.gain, tot.cb.dep, tot.cb.diff, tot.all.gain, tot.all.dep, tot.all.diff, tot.ret, tot.depot];
+  const colFor = (i, v) => i === 9 || i === 10 ? C.ret : ([1, 4, 7].includes(i) ? (v ? C.red : undefined) : undefined);
+  const tr = rs.addRow([`Année ${y}`]);
+  tv.forEach((v, i) => { const c = tr.getCell(i + 2); setMoney(c, v, colFor(i, v)); c.font = { ...c.font, bold: true }; c.fill = fill(C.grey); c.border = border; });
+  tr.getCell(1).font = { bold: true }; tr.getCell(1).fill = fill(C.grey); tr.getCell(1).border = border;
+
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `Mon budget ${y}.xlsx`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+  toast(`Fichier « Mon budget ${y}.xlsx » téléchargé.`);
+}
+function exportBtn(y) {
+  return async () => { try { await exportExcel(y); } catch (e) { console.error(e); toast("L'export n'a pas marché : " + e.message); } };
+}
+
+/* =========================================================
+   Réglages
+   ========================================================= */
+function viewSettings(app) {
+  const [from, to] = monthRange();
+  const shareUrl = location.href.split('#')[0];
+  app.innerHTML = `<div data-view="settings">${topBar('Réglages')}
+    <div class="page">
+      <div class="card"><h2>Mon compte</h2>
+        ${S.mode === 'local' ? '<p>Mode essai (sans compte). Les données sont seulement sur cet appareil.</p>'
+          : `<p>Compte : <b>${esc(S.user?.email || S.user?.displayName || '')}</b>.</p><button class="btn small" id="logout">Se déconnecter</button><p>La déconnexion efface aussi la copie de tes données gardée sur cet appareil.</p>`}
+      </div>
+      <div class="card"><h2>Point de départ</h2>
+        <p>À régler une seule fois, au début : le mois où l'appli commence à compter, et l'argent que tu as à ce moment-là. Les soldes de chaque mois partent de là et se reportent tout seuls d'un mois à l'autre.</p>
+        <div class="form">
+          <label>Premier mois suivi</label>${mpHtml('sDebut', S.profile.debut || '2027-01')}
+          <div class="row"><label>Argent en espèces au départ<input id="sE" inputmode="decimal" value="${(S.profile.soldeEsp || 0) / 100}"></label>
+          <label>Argent sur le compte au départ<input id="sC" inputmode="decimal" value="${(S.profile.soldeCpt || 0) / 100}"></label></div>
+        </div>
+      </div>
+      <div class="card"><h2>Sauvegarde Excel</h2>
+        <p>Télécharge une année dans un fichier Excel pour garder une copie : un onglet par mois, présenté comme le tableau de l'appli, et un onglet récapitulatif.</p>
+        <div class="form"><div class="row"><select id="xlsYear">${[0, 1, 2, 3].map(i => { const yy = Number(todayK().slice(0, 4)) + 1 - i; return `<option ${yy === Number(todayK().slice(0, 4)) ? 'selected' : ''}>${yy}</option>`; }).join('')}</select>
+        <button class="btn small" id="xlsGo">Exporter</button></div></div>
+      </div>
+      <div class="card"><h2>Installer l'appli sur le téléphone</h2>
+        <p><b>iPhone</b> : ouvre ce lien dans Safari, touche le bouton Partager (carré avec une flèche), puis « Sur l'écran d'accueil ».</p>
+        <p><b>Android</b> : ouvre ce lien dans Chrome, touche le menu ⋮, puis « Ajouter à l'écran d'accueil » ou « Installer l'application ».</p>
+      </div>
+      <div class="card"><h2>Partager l'appli à un proche</h2>
+        <p>Envoie-lui ce lien. Il se connecte avec son propre compte Google (ou son e-mail) et obtient un tableau vierge, totalement séparé du tien.</p>
+        <div class="form"><input readonly value="${esc(shareUrl)}" id="shareUrl"><button class="btn small" id="shareBtn">Partager le lien</button></div>
+      </div>
+    </div></div>`;
+  $('#logout')?.addEventListener('click', () => store.signOut());
+  $('#xlsGo').addEventListener('click', () => exportBtn(Number($('#xlsYear').value))());
+  $('#sDebut').addEventListener('change', e => store.mergeProfile({ debut: e.target.value }));
+  const bindNum = (id, field) => $('#' + id).addEventListener('change', e => {
+    const v = parseAmount(e.target.value || '0'); if (v == null) return toast('Montant non reconnu.');
+    store.mergeProfile({ [field]: v }); toast('Enregistré.');
+  });
+  bindNum('sE', 'soldeEsp'); bindNum('sC', 'soldeCpt');
+  $('#shareBtn').addEventListener('click', async () => {
+    try {
+      if (navigator.share) await navigator.share({ title: 'Mon budget', text: 'Une appli simple pour suivre ses dépenses', url: shareUrl });
+      else { await navigator.clipboard.writeText(shareUrl); toast('Lien copié.'); }
+    } catch (e) { /* partage annulé */ }
+  });
+  return null;
+}
+
+/* =========================================================
+   Connexion (mode synchronisé)
+   ========================================================= */
+const AUTH_ERR = {
+  'auth/invalid-email': 'Adresse e-mail invalide.',
+  'auth/missing-password': 'Indique un mot de passe.',
+  'auth/weak-password': 'Mot de passe trop court (6 caractères minimum).',
+  'auth/email-already-in-use': 'Un compte existe déjà avec cet e-mail : choisis « Se connecter ».',
+  'auth/invalid-credential': 'E-mail ou mot de passe incorrect.',
+  'auth/wrong-password': 'E-mail ou mot de passe incorrect.',
+  'auth/user-not-found': 'Aucun compte avec cet e-mail : choisis « Créer un compte ».',
+  'auth/too-many-requests': 'Trop d\'essais. Réessaie dans quelques minutes.',
+  'auth/network-request-failed': 'Pas de connexion internet.',
+  'auth/unauthorized-domain': 'Ce site n\'est pas encore autorisé dans Firebase (voir le guide, étape « domaines autorisés »).',
+  'auth/popup-closed-by-user': ''
+};
+function renderLogin() {
+  current = { view: 'login', update: null };
+  const app = $('#app');
+  app.innerHTML = `<div class="login" data-view="login">
+    <img src="icons/icon-192.png" alt="">
+    <h1>Mon budget</h1>
+    <p>Note tes dépenses en deux secondes. Ton tableau est privé et se synchronise entre ton téléphone et ton ordinateur.</p>
+    <button class="btn gbtn" id="gBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continuer avec Google</button>
+    <div class="or">ou avec une adresse e-mail</div>
+    <form id="mailForm">
+      <input id="lEmail" type="email" autocomplete="email" placeholder="Adresse e-mail" required>
+      <input id="lPass" type="password" autocomplete="current-password" placeholder="Mot de passe (6 caractères min.)" required>
+      <button class="btn primary" id="lIn" type="submit">Se connecter</button>
+      <button class="btn" id="lUp" type="button">Créer un compte</button>
+      <div class="links"><button type="button" id="lReset">Mot de passe oublié ?</button></div>
+    </form>
+    <div class="err" id="lErr"></div>
+  </div>`;
+  const { auth, authM } = store;
+  const err = e => { const m = AUTH_ERR[e.code]; $('#lErr').textContent = m === undefined ? 'Erreur : ' + (e.code || e.message) : m; };
+  $('#gBtn').addEventListener('click', async () => {
+    const provider = new authM.GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    try { await authM.signInWithPopup(auth, provider); }
+    catch (e) {
+      if (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment') {
+        try { await authM.signInWithRedirect(auth, provider); } catch (e2) { err(e2); }
+      } else err(e);
+    }
+  });
+  $('#mailForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    try { await authM.signInWithEmailAndPassword(auth, $('#lEmail').value.trim(), $('#lPass').value); } catch (x) { err(x); }
+  });
+  $('#lUp').addEventListener('click', async () => {
+    try { await authM.createUserWithEmailAndPassword(auth, $('#lEmail').value.trim(), $('#lPass').value); } catch (x) { err(x); }
+  });
+  $('#lReset').addEventListener('click', async () => {
+    const email = $('#lEmail').value.trim();
+    if (!email) { $('#lErr').textContent = 'Écris ton e-mail ci-dessus, puis touche à nouveau « Mot de passe oublié ».'; return; }
+    try { await authM.sendPasswordResetEmail(auth, email); $('#lErr').textContent = ''; toast('E-mail de réinitialisation envoyé.'); } catch (x) { err(x); }
+  });
+}
+
+/* =========================================================
+   Démarrage
+   ========================================================= */
+async function boot() {
+  const configured = firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId;
+  try {
+    if (configured) { S.mode = 'firebase'; store = await firebaseStore(); }
+    else { S.mode = 'local'; store = localStore(); }
+  } catch (e) {
+    console.error(e);
+    $('#app').innerHTML = `<div class="login"><h1>Connexion impossible</h1><p>L'appli n'a pas pu se charger (pas de réseau au premier lancement ?). Réessaie dans un instant.</p><button class="btn primary" id="retry">Réessayer</button></div>`;
+    $('#retry').addEventListener('click', () => location.reload());
+    return;
+  }
+  store.start();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('sw.js').catch(e => console.warn(e));
+  }
+}
+boot();
