@@ -739,15 +739,20 @@ function viewTable(app, arg) {
       <tbody>
         <tr><th>Pertes</th>${depCell(t.esp.dep)}${depCell(t.cb.dep)}${depCell(t.all.dep)}</tr>
         <tr><th>Gains</th>${gainCell(t.esp.gain)}${gainCell(t.cb.gain)}${gainCell(t.all.gain)}</tr>
-        <tr class="recrow"><th>↻ Total des récurrents<div class="note">Déjà compris dans les pertes et gains.</div></th>${cell(rc.esp)}${cell(rc.cb)}${cell(rc.esp + rc.cb)}</tr>
-        <tr><th>Retraits<div class="note">Du compte vers les espèces.</div></th>${cell(t.ret)}${cell(-t.ret)}${cell(0)}</tr>
-        <tr><th>Dépôts<div class="note">Des espèces vers le compte.</div></th>${cell(-t.depot)}${cell(t.depot)}${cell(0)}</tr>
         <tr class="hl"><th>Différence du mois</th>${cell(t.esp.diff)}${cell(t.cb.diff)}${cell(t.all.diff)}</tr>
         ${cumulRow}
         <tr class="final"><th>Solde fin de mois</th>${cell(fin.esp)}${cell(fin.cb)}${cell(fin.esp + fin.cb)}</tr>
         ${nPv ? `<tr class="pvrow"><th>🟡 Prévus (${nPv})<div class="note">Pas encore arrivés, pas comptés au-dessus.</div></th>${cell(tp.esp.diff - t.esp.diff)}${cell(tp.cb.diff - t.cb.diff)}${cell(tp.all.diff - t.all.diff)}</tr>
         <tr class="pvrow final"><th>Solde prévisionnel<div class="note">Si les prévus arrivent.</div></th>${cell(finP.esp)}${cell(finP.cb)}${cell(finP.esp + finP.cb)}</tr>` : ''}
-      </tbody></table>`;
+      </tbody></table>
+      <table class="sum details">
+      <thead><tr><th style="text-align:left">DÉTAILS</th><th>Espèces</th><th>Compte</th><th>Total</th></tr></thead>
+      <tbody>
+        <tr class="recrow"><th>↻ Total des récurrents<div class="note">Déjà compris dans les pertes et gains.</div></th>${cell(rc.esp)}${cell(rc.cb)}${cell(rc.esp + rc.cb)}</tr>
+        <tr><th>🏧 Retraits<div class="note">Du compte vers les espèces.</div></th>${cell(t.ret)}${cell(-t.ret)}${cell(0)}</tr>
+        <tr><th>🏦 Dépôts<div class="note">Des espèces vers le compte.</div></th>${cell(-t.depot)}${cell(t.depot)}${cell(0)}</tr>
+      </tbody></table>
+      <p class="sumnote">Les retraits et dépôts déplacent de l'argent entre le compte et les espèces : ils changent les colonnes Espèces et Compte (déjà pris en compte dans la différence du mois), jamais le total.</p>`;
     const bindSolde = (id, field) => {
       const el = $('#' + id); if (!el) return;
       el.addEventListener('change', () => {
@@ -1098,7 +1103,7 @@ function viewRecap(app, arg) {
   function draw() {
     let rows = '', cards = '';
     const tot = { esp: { dep: 0, gain: 0, diff: 0 }, cb: { dep: 0, gain: 0, diff: 0 }, all: { dep: 0, gain: 0, diff: 0 }, ret: 0, depot: 0 };
-    let lastFin = null;
+    let lastFin = null, lastK = null, firstK = null, diffP = 0;
     const debut = S.profile.debut || '2027-01';
     for (let m = 1; m <= 12; m++) {
       const k = mkey(y, m);
@@ -1107,12 +1112,25 @@ function viewRecap(app, arg) {
       tot.ret += t.ret; tot.depot += t.depot;
       const cu = cumulBefore(k);
       const fin = { esp: cu.esp + t.esp.diff, cb: cu.cb + t.cb.diff };
-      if (k >= debut && k <= todayK()) lastFin = fin;
+      if (k >= debut && k <= todayK()) { lastFin = fin; lastK = k; if (!firstK) firstK = k; diffP += t.all.diff; }
       rows += `<tr class="${k === todayK() ? 'now' : ''}"><th><a href="#/tableau/${k}">${MOIS[m - 1]}</a></th>${trio(t.esp)}${trio(t.cb)}${trio(t.all)}<td class="grp ret">${esc(num(t.ret))}</td><td class="ret">${esc(num(t.depot))}</td>
         <td class="grp ${cls(fin.esp)}">${esc(num(fin.esp))}</td>${dif(fin.cb)}<td class="${cls(fin.esp + fin.cb)}"><b>${esc(num(fin.esp + fin.cb))}</b></td></tr>`;
       cards += card(MOIS[m - 1], `#/tableau/${k}`, t, fin);
     }
     const lf = lastFin || cumulBefore(mkey(y, 1));
+    // explication simple : solde final = argent du départ + ce qui a été gagné (ou perdu) sur la période
+    const explain = () => {
+      if (!lastFin) return '';
+      const st = cumulBefore(firstK), start = st.esp + st.cb, end = lf.esp + lf.cb;
+      const yearDiff = tot.all.diff;
+      if (!start && diffP === yearDiff) return '';
+      const from = firstK === debut ? `ton point de départ en ${kLabel(debut).toLowerCase()}` : `ce que tu avais fin ${y - 1}`;
+      const per = lastK === mkey(y, 12) && firstK === mkey(y, 1) ? `en ${y}` : `de ${MOIS[kParts(firstK)[1] - 1].toLowerCase()} à ${MOIS[kParts(lastK)[1] - 1].toLowerCase()} ${y}`;
+      const won = diffP >= 0 ? `${esc(money(diffP))} gagnés ${per}` : `${esc(money(-diffP))} dépensés en plus ${per}`;
+      const later = yearDiff !== diffP ? `<br>La différence de l'année (${esc(money(yearDiff))}) compte aussi les mois à venir déjà remplis (récurrents, dates futures).` : '';
+      return `<div class="explain">ℹ️ <b>Pourquoi le total n'est pas égal à la différence de l'année ?</b><br>
+        Le total compte aussi l'argent que tu avais avant : ${esc(money(start))} (${esc(from)}) ${diffP >= 0 ? '+' : '−'} ${won} = <b>${esc(money(end))}</b>.${later}</div>`;
+    };
     $('#rc').innerHTML = `
       <div class="kpis">
         <div class="kpi"><div class="k">💶 Espèces</div><div class="v ${cls(lf.esp)}">${esc(money(lf.esp))}</div></div>
@@ -1120,6 +1138,7 @@ function viewRecap(app, arg) {
         <div class="kpi"><div class="k">Total</div><div class="v ${cls(lf.esp + lf.cb)}">${esc(money(lf.esp + lf.cb))}</div></div>
       </div>
       <p class="hint">Soldes ${y === Number(todayK().slice(0, 4)) ? 'à ce jour (fin du mois en cours)' : 'en fin d\'année'}. Montants en euros.</p>
+      ${explain()}
       <div class="recapwrap desk"><table class="recap">
         <colgroup><col class="cm">${'<col>'.repeat(14)}</colgroup>
         <thead><tr><th rowspan="2">Mois</th><th colspan="3" class="grp">💶 Espèces</th><th colspan="3" class="grp">💳 Compte</th><th colspan="3" class="grp">Total</th><th rowspan="2" class="grp">🏧 Retraits</th><th rowspan="2">🏦 Dépôts</th><th colspan="3" class="grp">Solde fin de mois</th></tr>
