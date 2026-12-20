@@ -308,3 +308,10 @@ label.star input{width:18px;height:18px}
 .grid.slid .le{display:none}
 .grid.slid .day{width:30px;min-width:30px;max-width:30px;font-size:13px}
 .grid.narrow .tot{width:118px;min-width:118px}
+/* import Excel */
+.sum.imp{font-size:13px;max-width:none}
+.sum.imp th,.sum.imp td{padding:6px 6px}
+#xlFile{width:100%;padding:12px;border:1px dashed var(--accent);border-radius:12px;background:#F7FAFF;margin:6px 0 10px}
+details summary{cursor:pointer;font-size:14px;margin:8px 0;color:var(--ink)}
+.sum.imp{margin:6px 0 12px}
+.sum.imp thead th:first-child{text-align:left}

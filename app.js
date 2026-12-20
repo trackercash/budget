@@ -1221,6 +1221,135 @@ function exportBtn(y) {
 }
 
 /* =========================================================
+   Import d'un tableau Excel (modèle « un onglet par mois, LE 1 à LE 31, lignes Motif / Montant »)
+   ========================================================= */
+const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+// valeur lisible d'une cellule ExcelJS : nombre, texte, résultat d'une formule, texte enrichi…
+function xv(cell) {
+  let v = cell && cell.value;
+  if (v == null) return null;
+  if (v instanceof Date) return v;
+  if (typeof v === 'object') {
+    if ('result' in v) v = v.result;
+    else if (v.richText) v = v.richText.map(r => r.text).join('');
+    else if ('text' in v) v = v.text;
+    else if (v.error) return null;
+    else if ('formula' in v || 'sharedFormula' in v) return null;   // formule jamais calculée
+  }
+  if (typeof v === 'string') { v = v.trim(); return v === '' ? null : v; }
+  return v;
+}
+const IMPORT_PREFIX = 'xl-';   // identifiant des opérations importées : réimporter remplace au lieu de doubler
+
+function parseWorkbook(wb) {
+  const res = { months: {}, issues: [], start: null };
+  const sheets = [];
+  wb.eachSheet(ws => {
+    const m = /^\s*([^\d]+?)\s+(\d{4})\s*$/.exec(ws.name || '');
+    const mi = m ? MOIS.findIndex(n => norm(n) === norm(m[1])) : -1;
+    if (!m || mi < 0) { res.issues.push(`Onglet « ${ws.name} » ignoré : son nom n'est pas un mois (ex. « Janvier 2026 »).`); return; }
+    sheets.push({ ws, k: mkey(Number(m[2]), mi + 1) });
+  });
+  sheets.sort((a, b) => a.k.localeCompare(b.k));
+  for (const { ws, k } of sheets) {
+    const [y, m] = kParts(k); const nd = daysIn(y, m); const lab = kLabel(k);
+    const ops = {}; let n = 0, dep = 0, gain = 0;
+    // repère la ligne « LE 1 » (normalement la ligne 1, colonne B)
+    let r0 = null;
+    for (let r = 1; r <= 10 && r0 == null; r++) if (norm(xv(ws.getCell(r, 2))) === 'le 1') r0 = r;
+    if (r0 == null) { res.issues.push(`${lab} : modèle non reconnu (pas de « LE 1 » en colonne B), onglet ignoré.`); continue; }
+    for (let d = 1; d <= 31; d++) {
+      const rm = r0 + (d - 1) * 2, ra = rm + 1;
+      for (let c = 4; c <= 15; c++) {   // colonnes D à O
+        const mo = xv(ws.getCell(rm, c)), am = xv(ws.getCell(ra, c));
+        if (mo == null && am == null) continue;
+        const ref = ws.getCell(ra, c).address;
+        let cents = null;
+        if (typeof am === 'number') cents = Math.round(am * 100);
+        else if (typeof am === 'string') cents = parseAmount(am);
+        if (cents == null) {
+          res.issues.push(`${lab}, le ${d} (case ${ref}) : « ${mo == null ? '' : String(mo)} » sans montant lisible${am != null ? ` (« ${String(am)} »)` : ''}, ignoré.`);
+          continue;
+        }
+        if (cents === 0) continue;
+        let j = d;
+        if (d > nd) { j = nd; res.issues.push(`${lab} : « ${mo == null ? 'sans motif' : String(mo)} » noté le ${d}, mois de ${nd} jours, placé le ${nd}.`); }
+        const id = `${IMPORT_PREFIX}${k}-${pad(d)}-${pad(c)}`;
+        ops[id] = { j, m: mo == null ? '' : String(mo).slice(0, 80), v: cents, p: 'cb', c: (y * 10000 + m * 100 + d) * 100 + c };
+        n++; if (cents < 0) dep -= cents; else gain += cents;
+      }
+    }
+    // totaux et report notés dans l'Excel, pour comparer
+    const num = (ref) => { const v = xv(ws.getCell(ref)); return typeof v === 'number' ? Math.round(v * 100) : null; };
+    const xl = { dep: num('P64'), gain: num('Q64'), cumul: num('Q68'), fin: num('Q69') };
+    res.months[k] = { ops, n, dep, gain, xl };
+    if (!res.start) res.start = { k, cumul: xl.cumul };
+  }
+  return res;
+}
+
+function importSheet() {
+  openSheet(`<h2>Importer un tableau Excel</h2>
+    <p class="sub">Pour reprendre un tableau tenu dans Excel avec le même modèle : un onglet par mois (« Janvier 2026 »…), les jours LE 1 à LE 31, une ligne Motif et une ligne Montant.</p>
+    <p class="sub">Tu verras d'abord un aperçu. Rien n'est ajouté avant que tu valides.</p>
+    <input type="file" id="xlFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+    <div id="xlOut"></div>
+    <button class="btn" data-close>Fermer</button>`, p => {
+    $('#xlFile', p).addEventListener('change', async e => {
+      const f = e.target.files[0]; if (!f) return;
+      const out = $('#xlOut', p); out.innerHTML = '<p class="sub">Lecture du fichier…</p>';
+      try {
+        const ExcelJS = await loadExcelJS();
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(await f.arrayBuffer());
+        showImportPreview(out, parseWorkbook(wb));
+      } catch (err) { console.error(err); out.innerHTML = `<p class="err">Ce fichier n'a pas pu être lu (${esc(err.message)}). Vérifie que c'est bien un fichier .xlsx.</p>`; }
+    });
+  });
+}
+
+function showImportPreview(out, R) {
+  const keys = Object.keys(R.months);
+  if (!keys.length) { out.innerHTML = `<p class="err">Aucun mois reconnu dans ce fichier.</p>${R.issues.map(i => `<p class="sub">${esc(i)}</p>`).join('')}`; return; }
+  const total = keys.reduce((s, k) => s + R.months[k].n, 0);
+  const ok = (a, b) => b == null ? '' : a === b ? ' <span class="pos">✓</span>' : ` <span class="neg">≠ Excel ${esc(money(b))}</span>`;
+  const rows = keys.map(k => { const M = R.months[k]; return `<tr><th>${esc(kShort(k))}</th><td>${M.n}</td><td>${esc(money(M.dep))}${ok(M.dep, M.xl.dep)}</td><td>${esc(money(M.gain))}${ok(M.gain, M.xl.gain)}</td></tr>`; }).join('');
+  const allOk = keys.every(k => { const M = R.months[k]; return (M.xl.dep == null || M.xl.dep === M.dep) && (M.xl.gain == null || M.xl.gain === M.gain); });
+  // déjà présent dans l'appli pour ces mois (hors anciens imports)
+  const own = keys.reduce((s, k) => s + Object.keys(S.months[k]?.ops || {}).filter(id => !id.startsWith(IMPORT_PREFIX)).length, 0);
+  const prev = keys.reduce((s, k) => s + Object.keys(S.months[k]?.ops || {}).filter(id => id.startsWith(IMPORT_PREFIX)).length, 0);
+  const recs = Object.entries(S.profile.recurrents || {}).filter(([, r]) => keys.some(k => recActive(r, k)));
+  const st = R.start;
+  const last = keys[keys.length - 1];
+  out.innerHTML = `
+    <div class="card" style="margin:10px 0"><h2>Aperçu</h2>
+      <p><b>${total}</b> opérations trouvées sur ${keys.length} mois${allOk ? ', et les totaux sont identiques à ceux de l\'Excel ✓' : ''}.</p>
+      <table class="sum imp"><thead><tr><th>Mois</th><th>Op.</th><th>Pertes</th><th>Gains</th></tr></thead><tbody>${rows}</tbody></table>
+      <p class="sub">Tout est importé en 💳 carte, car le modèle Excel ne sépare pas espèces et carte. Tu pourras changer une opération en la touchant dans le tableau.</p>
+      ${R.issues.length ? `<details open><summary>${R.issues.length} remarque(s)</summary>${R.issues.map(i => `<p class="sub">• ${esc(i)}</p>`).join('')}</details>` : ''}
+      ${st && st.cumul != null ? `<label class="star"><input type="checkbox" id="xlStart" checked> Point de départ : ${esc(kLabel(st.k).toLowerCase())}, avec ${esc(money(st.cumul))} (le « cumul » noté dans l'Excel, mis sur le compte)</label>` : ''}
+      ${recs.length ? `<label class="star"><input type="checkbox" id="xlSkip" checked> Ne pas ajouter tes ${recs.length} dépense(s) récurrente(s) à ces mois (elles sont déjà dans l'Excel)</label>` : ''}
+      ${prev ? `<p class="sub">Un import précédent sera remplacé (${prev} opérations), sans doublon.</p>` : ''}
+      ${own ? `<p class="sub">Les ${own} opération(s) déjà notée(s) dans l'appli sur ces mois sont gardées.</p>` : ''}
+      ${R.months[last].xl.fin != null ? `<p class="sub">Solde fin ${esc(kLabel(last).toLowerCase())} dans l'Excel : <b>${esc(money(R.months[last].xl.fin))}</b>.</p>` : ''}
+      <button class="btn primary" id="xlGo">Importer ${total} opérations</button>
+    </div>`;
+  $('#xlGo', out).addEventListener('click', () => {
+    for (const k of keys) {
+      const old = Object.keys(S.months[k]?.ops || {}).filter(id => id.startsWith(IMPORT_PREFIX) && !R.months[k].ops[id]);
+      const ops = Object.assign({}, R.months[k].ops); old.forEach(id => { ops[id] = DEL; });
+      const patch = { ops };
+      if ($('#xlSkip', out)?.checked) { patch.skip = {}; recs.forEach(([id, r]) => { if (recActive(r, k)) patch.skip[id] = true; }); if (!Object.keys(patch.skip).length) delete patch.skip; }
+      store.mergeMonth(k, patch);
+    }
+    if (st && st.cumul != null && $('#xlStart', out)?.checked) store.mergeProfile({ debut: st.k, soldeCpt: st.cumul, soldeEsp: 0 });
+    closeSheet();
+    toast(`${total} opérations importées.`);
+    location.hash = `#/tableau/${last}`;
+  });
+}
+
+/* =========================================================
    Réglages
    ========================================================= */
 function viewSettings(app) {
@@ -1245,6 +1374,10 @@ function viewSettings(app) {
         <div class="form"><div class="row"><select id="xlsYear">${[0, 1, 2, 3].map(i => { const yy = Number(todayK().slice(0, 4)) + 1 - i; return `<option ${yy === Number(todayK().slice(0, 4)) ? 'selected' : ''}>${yy}</option>`; }).join('')}</select>
         <button class="btn small" id="xlsGo">Exporter</button></div></div>
       </div>
+      <div class="card"><h2>Importer un tableau Excel</h2>
+        <p>Tu tenais tes comptes dans Excel avec le même modèle (un onglet par mois, LE 1 à LE 31, Motif et Montant) ? Importe-le pour retrouver tout ton historique ici. Un aperçu s'affiche avant d'ajouter quoi que ce soit.</p>
+        <button class="btn small" id="xlImp">Importer mon Excel</button>
+      </div>
       <div class="card"><h2>Installer l'appli sur le téléphone</h2>
         <p><b>iPhone</b> : ouvre ce lien dans Safari, touche le bouton Partager (carré avec une flèche), puis « Sur l'écran d'accueil ».</p>
         <p><b>Android</b> : ouvre ce lien dans Chrome, touche le menu ⋮, puis « Ajouter à l'écran d'accueil » ou « Installer l'application ».</p>
@@ -1256,6 +1389,7 @@ function viewSettings(app) {
     </div></div>`;
   $('#logout')?.addEventListener('click', () => store.signOut());
   $('#xlsGo').addEventListener('click', () => exportBtn(Number($('#xlsYear').value))());
+  $('#xlImp').addEventListener('click', importSheet);
   $('#sDebut').addEventListener('change', e => store.mergeProfile({ debut: e.target.value }));
   const bindNum = (id, field) => $('#' + id).addEventListener('change', e => {
     const v = parseAmount(e.target.value || '0'); if (v == null) return toast('Montant non reconnu.');
