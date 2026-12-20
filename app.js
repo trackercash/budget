@@ -9,6 +9,10 @@ const FB_VERSION = '13.5.1';
 const MOIS = ['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
 const MOIS_C = ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
 const JOURS = ['dimanche','lundi','mardi','mercredi','jeudi','vendredi','samedi'];
+const JOURS_C = ['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'];
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+// jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
+const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)' };
 const MOVE = p => p === 'ret' || p === 'depot';   // mouvements entre espèces et compte (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦' };
@@ -246,11 +250,12 @@ function recTotals(list) {
   for (const o of list) if (o.kind === 'rec' && !MOVE(o.p)) r[o.p === 'esp' ? 'esp' : 'cb'] += o.v;
   return r;
 }
-function totalsOf(list) {
+function totalsOf(list, withPrevu = false) {
   // un retrait (p:'ret', montant positif) enlève du compte et ajoute aux espèces : le total ne bouge pas
   // un dépôt (p:'depot') fait l'inverse : espèces en moins, compte en plus
   const t = { esp: { dep: 0, gain: 0, diff: 0 }, cb: { dep: 0, gain: 0, diff: 0 }, all: { dep: 0, gain: 0, diff: 0 }, ret: 0, depot: 0 };
   for (const o of list) {
+    if (o.pr && !withPrevu) continue;   // « prévu » : pas encore arrivé, hors des totaux réels
     if (o.p === 'ret') { t.ret += Math.abs(o.v); continue; }
     if (o.p === 'depot') { t.depot += Math.abs(o.v); continue; }
     const p = o.p === 'esp' ? 'esp' : 'cb';
@@ -395,7 +400,7 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [view, arg] = h.split('/');
   const app = $('#app');
-  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings };
+  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch };
   const fn = views[view] || viewHome;
   current = { view, update: fn(app, arg) || null };
   window.scrollTo(0, 0);
@@ -419,7 +424,7 @@ function viewHome(app) {
   const lastMode = localStorage.getItem('budget-mode') || 'cb';
   app.innerHTML = `<div data-view="home">
     <header class="top"><h1>Mon budget</h1>
-      <a href="#/recurrents">Récurrents</a><a href="#/reglages" aria-label="Réglages">⚙︎</a></header>
+      <a href="#/recherche" aria-label="Rechercher">🔍</a><a href="#/recurrents">Récurrents</a><a href="#/reglages" aria-label="Réglages">⚙︎</a></header>
     ${banner()}
     <main class="home">
       <div class="date-line" id="dateLine">${esc(JOURS[d.getDay()])} ${d.getDate()} ${esc(MOIS[d.getMonth()].toLowerCase())} ${d.getFullYear()}</div>
@@ -434,6 +439,7 @@ function viewHome(app) {
       <div class="other" id="other" hidden>
         <div class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></div>
         <div class="row"><input type="date" id="oDate" aria-label="Date"><input type="time" id="oTime" aria-label="Heure"></div>
+        <label class="star"><input type="checkbox" id="hPr"> 🟡 Prévu : pas encore arrivé (ne compte pas tant que tu ne l'as pas confirmé)</label>
         <label class="star"><input type="checkbox" id="hStar"> ⭐ Épingler dans « À venir »</label>
       </div>
       <div class="preview" id="preview">Écris le motif et le montant.</div>
@@ -504,9 +510,10 @@ function viewHome(app) {
     const id = newId();
     const op = { j: date.getDate(), m: input.value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : ''), v, p: isRet ? kind : mode.get(), t: hhmm(date), c: Date.now() };
     if (quand.get() === 'other' && $('#hStar').checked) op.s = true;
+    if (quand.get() === 'other' && $('#hPr').checked) op.pr = true;
     setOp(k, id, op);
     toast(`Noté ${whenLabel(date)} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}`, { label: 'Annuler', fn: () => delOp(k, id) });
-    input.value = ''; amt.value = ''; sens.set(-1); quand.set('now'); $('#other').hidden = true; $('#hStar').checked = false; $('#oDate').value = '';
+    input.value = ''; amt.value = ''; sens.set(-1); quand.set('now'); $('#other').hidden = true; $('#hStar').checked = false; $('#hPr').checked = false; $('#oDate').value = '';
     refresh(); input.focus();
   }
   $$('#other [data-back]').forEach(b => b.addEventListener('click', () => {
@@ -544,11 +551,23 @@ function upcomingItems() {
       } else if (date <= in30) soon.push(it);
     }
   }
-  return { pinned, soon };
+  // prévus dont la date est passée (ou aujourd'hui) : à confirmer
+  const todo = [];
+  for (const [k, mo] of Object.entries(S.months)) {
+    if (k > todayK()) continue;
+    const [y, m] = kParts(k);
+    for (const [id, o] of Object.entries(mo.ops || {})) {
+      if (!o.pr) continue;
+      const date = new Date(y, m - 1, o.j);
+      if (date <= today) todo.push({ id, ...o, kind: 'op', k, date, star: !!o.s, todo: true });
+    }
+  }
+  todo.sort((a, b) => a.date - b.date);
+  return { pinned, soon, todo };
 }
 function drawUpcoming(el) {
   if (!el) return;
-  const { pinned, soon } = upcomingItems();
+  const { pinned, soon, todo } = upcomingItems();
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const dayLbl = dt => {
     const n = Math.round((dt - today) / 86400000);
@@ -558,11 +577,12 @@ function drawUpcoming(el) {
   const row = it => `<div class="upc-item ${it.star ? 'is-star' : ''}">
       <button type="button" class="upc-star" data-star="${esc(it.id)}" data-k="${it.k}" aria-label="${it.star ? 'Retirer des épinglés' : 'Épingler'}">${it.star ? '⭐' : '☆'}</button>
       <button type="button" class="upc-main" data-open="${esc(it.id)}" data-k="${it.k}">
-        <span class="t">${it.kind === 'rec' ? '↻ ' : ''}${esc(it.m || 'Sans motif')}</span>
-        <span class="s">${esc(dayLbl(it.date))}</span></button>
+        <span class="t">${it.pr ? '🟡 ' : ''}${it.kind === 'rec' ? '↻ ' : ''}${esc(it.m || 'Sans motif')}</span>
+        <span class="s">${it.todo ? `Prévu le ${it.date.getDate()} ${esc(MOIS_C[it.date.getMonth()])} · touche pour confirmer` : esc(dayLbl(it.date))}</span></button>
       <span class="amt ${MOVE(it.p) ? 'ret' : cls(it.v)}">${esc(MOVE(it.p) ? money(it.v) : signed(it.v))}</span></div>`;
   const shown = upcAll ? soon : soon.slice(0, 5);
   el.innerHTML = `<h2>À venir</h2>` +
+    (todo.length ? `<div class="upc-group"><div class="upc-h">🟡 Prévus à confirmer</div>${todo.map(row).join('')}</div>` : '') +
     (pinned.length ? `<div class="upc-group"><div class="upc-h">⭐ Épinglés</div>${pinned.map(row).join('')}</div>` : '') +
     `<div class="upc-group"><div class="upc-h">30 prochains jours</div>${shown.length ? shown.map(row).join('') : '<div class="empty">Rien de prévu. Les récurrents et les opérations notées à une date future apparaîtront ici.</div>'}
       ${soon.length > 5 ? `<button type="button" class="upc-more" id="upcMore">${upcAll ? 'Voir moins' : `Voir tout (${soon.length})`}</button>` : ''}</div>`;
@@ -617,8 +637,8 @@ function viewTable(app, arg) {
 
   const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const cellHtml = (o, future) => {
-    const extra = (o.kind === 'rec' ? ' rec' : '') + (o.kind === 'rec' && future ? ' prevu' : '');
-    const title = esc(`${o.m || ''} ${MOVE(o.p) ? money(o.v) : signed(o.v)} · ${MODES[o.p] || ''}${o.t ? ' · ' + o.t : ''}${o.kind === 'rec' ? ' · récurrent' : ''}`);
+    const extra = (o.kind === 'rec' ? ' rec' : '') + (o.kind === 'rec' && future ? ' prevu' : '') + (o.pr ? ' pv' : '');
+    const title = esc(`${o.m || ''} ${MOVE(o.p) ? money(o.v) : signed(o.v)} · ${MODES[o.p] || ''}${o.t ? ' · ' + o.t : ''}${o.kind === 'rec' ? ' · récurrent' : ''}${o.pr ? ' · prévu, pas encore compté' : ''}`);
     if (compact) return [   // téléphone : le type (💳 💶 🏧) passe à côté du motif pour que le montant tienne en entier
       `<td class="c${extra}" data-id="${esc(o.id)}" title="${title}"><span class="tag">${TAG[o.p] || ''}</span>${o.kind === 'rec' ? '↻' : ''}${esc(o.m || '')}</td>`,
       `<td class="c amt ${MOVE(o.p) ? 'ret' : cls(o.v)}${extra}" data-id="${esc(o.id)}" title="${title}">${esc(nf2.format(o.v / 100))}</td>`
@@ -683,7 +703,7 @@ function viewTable(app, arg) {
       const gain = `<span class="${t.all.gain ? 'pos' : 'zero'}">${t.all.gain ? '+' + esc(money(t.all.gain)) : esc(money(0))}</span>`;
       rows += `<tr class="motif ${iso === todayIso ? 'today' : ''}">` +
         (d === 1 && !compact && !narrow ? `<td class="mois" rowspan="${nDays * 2}">${esc(MOIS[m - 1].toUpperCase())}</td>` : '') +
-        `<th class="day ${c}" rowspan="2" data-dayx="${d}"><span class="le">LE </span>${d}</th><th class="lbl ${c}">Motif</th>${motifs}` +
+        `<th class="day ${c}" rowspan="2" data-dayx="${d}"><span class="dn">${cap(JOURS[wday(y, m, d)])}</span><span class="dc">${JOURS_C[wday(y, m, d)]}</span><b>${d}</b></th><th class="lbl ${c}">Motif</th>${motifs}` +
         (compact
           ? `<td class="tot1 ${c}" title="Total dépenses le ${d}">${dep}</td></tr><tr class="mont"><th class="lbl ${c}">Montant</th>${amts}<td class="tot1 ${c}" title="Total entrées le ${d}">${gain}</td></tr>`
           : `<th class="tot ${c}">TOTAL DÉPENSES LE ${d}</th><th class="tot ${c}">TOTAL ENTRÉES LE ${d}</th></tr>` +
@@ -702,6 +722,9 @@ function viewTable(app, arg) {
     const cu = cumulBefore(k);
     const isStart = k === (S.profile.debut || '2027-01');
     const fin = { esp: cu.esp + t.esp.diff, cb: cu.cb + t.cb.diff };
+    const nPv = list.filter(o => o.pr).length;
+    const tp = totalsOf(list, true);
+    const finP = { esp: cu.esp + tp.esp.diff, cb: cu.cb + tp.cb.diff };
     const cell = v => `<td class="${cls(v)}">${esc(money(v))}</td>`;
     const depCell = v => `<td class="${v ? 'neg' : ''}">${esc(money(v))}</td>`;
     const gainCell = v => `<td class="${v ? 'pos' : ''}">${esc(money(v))}</td>`;
@@ -722,6 +745,8 @@ function viewTable(app, arg) {
         <tr class="hl"><th>Différence du mois</th>${cell(t.esp.diff)}${cell(t.cb.diff)}${cell(t.all.diff)}</tr>
         ${cumulRow}
         <tr class="final"><th>Solde fin de mois</th>${cell(fin.esp)}${cell(fin.cb)}${cell(fin.esp + fin.cb)}</tr>
+        ${nPv ? `<tr class="pvrow"><th>🟡 Prévus (${nPv})<div class="note">Pas encore arrivés, pas comptés au-dessus.</div></th>${cell(tp.esp.diff - t.esp.diff)}${cell(tp.cb.diff - t.cb.diff)}${cell(tp.all.diff - t.all.diff)}</tr>
+        <tr class="pvrow final"><th>Solde prévisionnel<div class="note">Si les prévus arrivent.</div></th>${cell(finP.esp)}${cell(finP.cb)}${cell(finP.esp + finP.cb)}</tr>` : ''}
       </tbody></table>`;
     const bindSolde = (id, field) => {
       const el = $('#' + id); if (!el) return;
@@ -747,6 +772,7 @@ function viewTable(app, arg) {
           <tr><th>Cagnotte totale</th>${cell(fin.esp)}${cell(fin.cb)}${cell(solde)}</tr>
         </tbody></table>
       </div>
+      ${nPv ? `<div class="mbar-pv">🟡 Prévisionnel : <b>${esc(money(finP.esp + finP.cb))}</b> · ${nPv} prévu${nPv > 1 ? 's' : ''}</div>` : ''}
       <button type="button" class="mbar-main" aria-expanded="${barOpen}">
         <span><small>Pertes</small><b class="${t.all.dep ? 'neg' : ''}">${esc(money(t.all.dep))}</b></span>
         <span><small>Gains</small><b class="${t.all.gain ? 'pos' : ''}">${esc(money(t.all.gain))}</b></span>
@@ -755,6 +781,7 @@ function viewTable(app, arg) {
         <i>${barOpen ? '▾' : '▴'}</i>
       </button>`;
     $('#mbar .mbar-main').addEventListener('click', () => { barOpen = !barOpen; draw(); });
+    $('#fabAdd').style.bottom = `${$('#mbar').offsetHeight + 12}px`;   // toujours juste au-dessus de la barre du bas
   }
 
   // vue complète : quand on glisse vers la droite, « LE 12 » devient « 12 » pour laisser la place aux cases
@@ -786,6 +813,22 @@ function viewTable(app, arg) {
   }
   draw();
   if (sessionStorage.getItem('budget-today')) { sessionStorage.removeItem('budget-today'); setTimeout(scrollToToday, 60); }
+  const focus = sessionStorage.getItem('budget-focus');
+  if (focus) {
+    sessionStorage.removeItem('budget-focus');
+    setTimeout(() => {
+      const f = JSON.parse(focus);
+      const cells = $$(`#tw td.c[data-id="${CSS.escape(f.id)}"]`);
+      const row = $(`#tw th.day[data-dayx="${f.j}"]`)?.parentElement;
+      const target = cells[0] || row; if (!target) return;
+      const y0 = target.getBoundingClientRect().top + window.scrollY - window.innerHeight / 2 + 30;
+      window.scrollTo({ top: Math.max(0, y0) });
+      if (cells[0]) { const tw = $('#tw'); const r = cells[0].getBoundingClientRect(); tw.scrollLeft += r.left - tw.getBoundingClientRect().left - tw.clientWidth / 2 + r.width / 2; }
+      const fl = cells.length ? cells : [row, row?.nextElementSibling];
+      fl.forEach(c => c?.classList.add('flash1'));
+      setTimeout(() => fl.forEach(c => c?.classList.remove('flash1')), 2400);
+    }, 80);
+  }
   // si la fenêtre change de taille (rotation du téléphone, fenêtre agrandie), on recalcule le nombre de cases
   let rz;
   const onResize = () => { clearTimeout(rz); rz = setTimeout(() => { if (!$('#tw')) return window.removeEventListener('resize', onResize); if ((compact && visFor() !== VIS) || (!compact && isNarrow() !== lastNarrow)) draw(); }, 150); };
@@ -802,7 +845,7 @@ function daySheet(k, d) {
   openSheet(`<h2>${esc(JOURS[date.getDay()])} ${d} ${esc(MOIS[m - 1].toLowerCase())}</h2>
     <div class="sub">Dépenses <b class="neg">${esc(money(t.all.dep))}</b> · Entrées <b class="pos">${esc(money(t.all.gain))}</b></div>
     <div class="card" style="margin:0"><div class="list">${ops.length ? ops.map(o => `<button type="button" class="item rowbtn" data-id="${esc(o.id)}">
-      <span class="main"><span class="t">${o.kind === 'rec' ? '↻ ' : ''}${esc(o.m || 'Sans motif')}</span><span class="s">${TAG[o.p] || ''} ${esc(MODES[o.p] || '')}${o.t ? ' · ' + esc(o.t) : ''}</span></span>
+      <span class="main"><span class="t">${o.pr ? '🟡 ' : ''}${o.kind === 'rec' ? '↻ ' : ''}${esc(o.m || 'Sans motif')}</span><span class="s">${o.pr ? 'Prévu · ' : ''}${TAG[o.p] || ''} ${esc(MODES[o.p] || '')}${o.t ? ' · ' + esc(o.t) : ''}</span></span>
       <span class="amt ${MOVE(o.p) ? 'ret' : cls(o.v)}">${esc(MOVE(o.p) ? money(o.v) : signed(o.v))}</span></button>`).join('') : '<div class="empty">Aucune opération ce jour-là.</div>'}</div></div>
     <button class="btn primary" id="dAdd">+ Ajouter une opération ce jour</button>
     <button class="btn" data-close>Fermer</button>`, p => {
@@ -837,9 +880,11 @@ function opSheet({ k, id, op, day, fromRec }) {
       ${segHtml('fs', fromRec ? [[-1, '− Dépense'], [1, '+ Gain']] : [[-1, '− Dépense'], [1, '+ Gain'], ['ret', '🏧 Retrait'], ['depot', '🏦 Dépôt']], MOVE(o.p) ? o.p : o.v > 0 ? 1 : -1, 'sens four')}
       ${segHtml('fp', [['cb', '💳 Carte bancaire'], ['esp', '💶 Espèces']], MOVE(o.p) ? (localStorage.getItem('budget-mode') || 'cb') : o.p)}
       <div class="row"><label>Date<input id="fD" type="date" value="${dateVal}"></label><label>Heure<input id="fT" type="time" value="${esc(o.t || '')}"></label></div>
+      ${fromRec ? '' : `<label class="star"><input type="checkbox" id="fPr" ${o.pr ? 'checked' : ''}> 🟡 Prévu : pas encore arrivé, ne compte pas dans les totaux</label>`}
       <label class="star"><input type="checkbox" id="fS" ${o.s ? 'checked' : ''}> ⭐ Épingler dans « À venir »</label>
       <div class="err" id="fErr"></div>
     </div>
+    ${o.pr && !isNew ? '<button class="btn confirm" id="fOkPr">✓ C\'est arrivé : le compter</button>' : ''}
     <button class="btn primary" id="fSave">Enregistrer</button>
     ${isNew ? '' : '<button class="btn danger" id="fDel">Supprimer</button>'}
     <button class="btn" data-close>Annuler</button>`, p => {
@@ -856,13 +901,17 @@ function opSheet({ k, id, op, day, fromRec }) {
       const [ny, nm, nd] = ds.split('-').map(Number);
       const nk = mkey(ny, nm);
       const kind = fs.get(), isRet = MOVE(kind);
-      const nop = { j: nd, m: $('#fM', p).value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : ''), v: isRet ? Math.abs(a) : Math.abs(a) * Number(kind), p: isRet ? kind : fp.get(), t: $('#fT', p).value || '', c: op?.c || Date.now(), s: $('#fS', p).checked };
+      const nop = { j: nd, m: $('#fM', p).value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : ''), v: isRet ? Math.abs(a) : Math.abs(a) * Number(kind), p: isRet ? kind : fp.get(), t: $('#fT', p).value || '', c: op?.c || Date.now(), s: $('#fS', p).checked, pr: $('#fPr', p)?.checked ? true : DEL };
       const nid = id || newId();
       if (id && nk !== k) delOp(k, id);
       setOp(nk, nid, nop);
       if (fromRec) store.mergeMonth(k, { skip: { [fromRec]: true } });
       closeSheet();
       toast(isNew ? 'Ajouté.' : 'Modifié.');
+    });
+    $('#fOkPr', p)?.addEventListener('click', () => {
+      setOp(k, id, { pr: DEL }); closeSheet();
+      toast('Confirmé : compté dans les totaux.', { label: 'Annuler', fn: () => setOp(k, id, { pr: true }) });
     });
     $('#fDel', p)?.addEventListener('click', () => {
       const saved = { ...op };
@@ -1137,14 +1186,15 @@ async function exportExcel(y) {
     for (let d = 1; d <= nDays; d++) {
       const r = d * 2 - 1, bg = fill(d % 2 ? C.green : C.blue);
       ws.mergeCells(r, 2, r + 1, 2);
-      const b = ws.getCell(r, 2); b.value = `LE ${d}`; b.fill = bg; b.border = border; b.alignment = { vertical: 'middle', horizontal: 'center' };
+      const b = ws.getCell(r, 2); b.value = `${cap(JOURS[wday(y, m, d)])} ${d}`; b.fill = bg; b.border = border; b.alignment = { vertical: 'middle', horizontal: 'center' };
       [['Motif', r], ['Montant', r + 1]].forEach(([txt, rr]) => { const c = ws.getCell(rr, 3); c.value = txt; c.fill = bg; c.border = border; c.alignment = { horizontal: 'center' }; });
       for (let i = 0; i < cols; i++) {
         const o = byDay[d][i];
         const cm = ws.getCell(r, first + i), cv = ws.getCell(r + 1, first + i);
         cm.border = border; cv.border = border; cv.numFmt = EUR;
         if (!o) continue;
-        cm.value = `${TAG[o.p] || ''} ${o.kind === 'rec' ? '↻ ' : ''}${o.m || ''}`.trim();
+        cm.value = `${TAG[o.p] || ''} ${o.kind === 'rec' ? '↻ ' : ''}${o.m || ''}${o.pr ? ' (prévu)' : ''}`.trim();
+        if (o.pr) { cm.fill = fill('FFFFF2CC'); cv.fill = fill('FFFFF2CC'); }
         setMoney(cv, o.v, MOVE(o.p) ? C.ret : undefined);
         cv.alignment = { horizontal: 'right' };
       }
@@ -1256,7 +1306,7 @@ function parseWorkbook(wb) {
     const ops = {}; let n = 0, dep = 0, gain = 0;
     // repère la ligne « LE 1 » (normalement la ligne 1, colonne B)
     let r0 = null;
-    for (let r = 1; r <= 10 && r0 == null; r++) if (norm(xv(ws.getCell(r, 2))) === 'le 1') r0 = r;
+    for (let r = 1; r <= 10 && r0 == null; r++) { const t = norm(xv(ws.getCell(r, 2))); if (t === 'le 1' || /^[a-z]+\.? ?1$/.test(t)) r0 = r; }
     if (r0 == null) { res.issues.push(`${lab} : modèle non reconnu (pas de « LE 1 » en colonne B), onglet ignoré.`); continue; }
     for (let d = 1; d <= 31; d++) {
       const rm = r0 + (d - 1) * 2, ra = rm + 1;
@@ -1350,6 +1400,125 @@ function showImportPreview(out, R) {
 }
 
 /* =========================================================
+   Recherche : une seule barre (motif, montant ou date) + où chercher
+   ========================================================= */
+const MOIS_N = MOIS.map(n => norm(n));
+const MOIS_ABR = { janv: 1, fev: 2, fevr: 2, avr: 4, juil: 7, sept: 9, oct: 10, nov: 11, dec: 12 };
+function parseQuery(q) {
+  const c = { text: [], amount: null, dec: false, day: null, month: null, year: null };
+  let s = ' ' + norm(q).replace(/€/g, ' ').replace(/\s+/g, ' ') + ' ';
+  // 15/07, 15-07-2026, 15.07.26
+  s = s.replace(/\s(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?=\s)/, (all, d, m, y) => {
+    if (+m < 1 || +m > 12 || +d < 1 || +d > 31) return all;
+    c.day = +d; c.month = +m; if (y) c.year = y.length === 2 ? 2000 + +y : +y; return ' ';
+  });
+  // « 15 juillet 2026 », « juillet », « 1er mai »
+  s = s.replace(/\s(?:(\d{1,2})(?:er)?\s)?([a-z]+)\.?(?:\s(\d{4}))?(?=\s)/g, (all, d, w, y) => {
+    if (c.month) return all;
+    let mi = MOIS_N.indexOf(w) + 1; if (!mi) mi = MOIS_ABR[w] || 0;
+    if (!mi) return all;
+    c.month = mi; if (d && +d >= 1 && +d <= 31) c.day = +d; if (y) c.year = +y; return ' ';
+  });
+  for (const tok of s.trim().split(' ').filter(Boolean)) {
+    if (c.amount == null && /^[+-]?\d+(?:[.,]\d{1,2})?$/.test(tok)) {
+      c.dec = /[.,]/.test(tok); c.amount = Math.round(Math.abs(parseFloat(tok.replace(',', '.'))) * 100);
+      c.numTok = tok.replace(/^[+-]/, '');
+    } else c.text.push(tok.replace(/^[+-]/, ''));
+  }
+  return c;
+}
+function searchMonths(scope, k, y) {
+  if (scope === 'cur') return [todayK()];
+  if (scope === 'month') return [k];
+  if (scope === 'year') return Array.from({ length: 12 }, (_, i) => mkey(y, i + 1));
+  // tout : du premier mois connu jusqu'à un an après aujourd'hui (pour les récurrents)
+  const keys = Object.keys(S.months).filter(x => /^\d{4}-\d{2}$/.test(x)).sort();
+  let from = [keys[0], S.profile.debut, todayK()].filter(Boolean).sort()[0];
+  const [ty, tm] = kParts(todayK());
+  let to = [keys[keys.length - 1], mkey(ty + 1, tm)].filter(Boolean).sort().pop();
+  const out = []; for (let x = from; x <= to && out.length < 600; x = nextK(x)) out.push(x);
+  return out;
+}
+function runSearch(q, scope, k, y) {
+  const c = parseQuery(q);
+  if (!c.text.length && c.amount == null && !c.month) return null;
+  const res = [];
+  for (const mk of searchMonths(scope, k, y)) {
+    const [yy, mm] = kParts(mk);
+    if (c.year && c.year !== yy) continue;
+    if (c.month && c.month !== mm) continue;
+    for (const o of monthOps(mk)) {
+      if (c.day && o.j !== c.day) continue;
+      // un nombre cherche le montant… ou ce nombre écrit dans le motif (« Loyer 2 », « Op 12 »)
+      if (c.amount != null) { const a = Math.abs(o.v); const okA = c.dec ? a === c.amount : Math.floor(a / 100) === c.amount / 100; if (!okA && !norm(o.m).includes(c.numTok)) continue; }
+      if (c.text.length) { const t = norm(o.m); if (!c.text.every(w => t.includes(w))) continue; }
+      res.push({ ...o, k: mk, date: new Date(yy, mm - 1, o.j) });
+    }
+  }
+  res.sort((a, b) => b.date - a.date || (b.c || 0) - (a.c || 0));
+  return res;
+}
+
+function viewSearch(app) {
+  const st = { scope: sessionStorage.getItem('budget-sscope') || 'cur', k: todayK(), y: Number(todayK().slice(0, 4)) };
+  app.innerHTML = `<div data-view="search">${topBar('Rechercher')}
+    <div class="page search">
+      <div class="bar"><input id="sq" type="search" placeholder="Motif, montant ou date" enterkeyhint="search" autocomplete="off" aria-label="Rechercher"><button type="button" class="clear" id="sqx" hidden aria-label="Effacer">×</button></div>
+      <p class="hint">Ex : « airbnb », « 45 » ou « 45,50 », « 15/07 » ou « 15 juillet ». Tu peux combiner : « courses juillet ».</p>
+      ${segHtml('scope', [['cur', 'Ce mois'], ['month', 'Un mois'], ['year', 'Une année'], ['all', 'Tout']], st.scope, 'mini scope')}
+      <div id="sMonth" hidden>${mpHtml('sK', st.k)}</div>
+      <div id="sYear" class="yearnav" hidden><button type="button" id="yPrev" aria-label="Année précédente">‹</button><span class="y" id="yLbl">${st.y}</span><button type="button" id="yNext" aria-label="Année suivante">›</button></div>
+      <div id="sRes" class="card sres"></div>
+    </div></div>`;
+  const q = $('#sq'), out = $('#sRes');
+  const scope = bindSeg(app, 'scope', v => { st.scope = v; sessionStorage.setItem('budget-sscope', v); ui(); draw(); });
+  const ui = () => { $('#sMonth').hidden = st.scope !== 'month'; $('#sYear').hidden = st.scope !== 'year'; $('#yLbl').textContent = st.y; };
+  $('#sK').addEventListener('change', e => { st.k = e.target.value; draw(); });
+  $('#yPrev').addEventListener('click', () => { st.y--; ui(); draw(); });
+  $('#yNext').addEventListener('click', () => { st.y++; ui(); draw(); });
+  let tm;
+  q.addEventListener('input', () => { $('#sqx').hidden = !q.value; clearTimeout(tm); tm = setTimeout(draw, 120); });
+  q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); q.blur(); } });
+  $('#sqx').addEventListener('click', () => { q.value = ''; $('#sqx').hidden = true; draw(); q.focus(); });
+  const where = () => st.scope === 'cur' ? kLabel(todayK()).toLowerCase() : st.scope === 'month' ? kLabel(st.k).toLowerCase() : st.scope === 'year' ? String(st.y) : 'tout';
+  function draw() {
+    const res = runSearch(q.value, st.scope, st.k, st.y);
+    if (res == null) { out.innerHTML = `<div class="empty">Tape un motif, un montant ou une date. Recherche dans : ${esc(where())}.</div>`; return; }
+    if (!res.length) { out.innerHTML = `<div class="empty">Aucun résultat dans : ${esc(where())}.</div>`; return; }
+    const t = totalsOf(res);
+    const MAX = 300;
+    out.innerHTML = `<div class="sres-h"><span><b>${res.length}</b> résultat${res.length > 1 ? 's' : ''} · ${esc(where())}</span>
+        <span>Pertes <b class="neg">${esc(money(t.all.dep))}</b> · Gains <b class="pos">${esc(money(t.all.gain))}</b></span></div>
+      <div class="list">${res.slice(0, MAX).map(o => `<button type="button" class="item rowbtn" data-k="${o.k}" data-id="${esc(o.id)}" data-j="${o.j}">
+        <span class="main"><span class="t">${o.pr ? '🟡 ' : ''}${o.kind === 'rec' ? '↻ ' : ''}${esc(o.m || 'Sans motif')}</span>
+        <span class="s">${esc(cap(JOURS_C[o.date.getDay()]))} ${o.date.getDate()} ${esc(MOIS_C[o.date.getMonth()])} ${o.date.getFullYear()} · ${TAG[o.p] || ''} ${esc(MODES[o.p] || '')}</span></span>
+        <span class="amt ${MOVE(o.p) ? 'ret' : cls(o.v)}">${esc(MOVE(o.p) ? money(o.v) : signed(o.v))}</span></button>`).join('')}</div>
+      ${res.length > MAX ? `<div class="empty">… et ${res.length - MAX} autres. Précise la recherche pour les voir.</div>` : ''}`;
+  }
+  out.addEventListener('click', e => {
+    const b = e.target.closest('[data-k]'); if (!b) return;
+    sessionStorage.setItem('budget-focus', JSON.stringify({ id: b.dataset.id, j: Number(b.dataset.j) }));
+    location.hash = `#/tableau/${b.dataset.k}`;
+  });
+  ui(); draw();
+  setTimeout(() => q.focus(), 50);
+  return () => draw();
+}
+
+/* =========================================================
+   Thème : clair, sombre, ou comme l'appareil
+   ========================================================= */
+const darkMq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme() {
+  const pref = localStorage.getItem('budget-theme') || 'auto';
+  const dark = pref === 'dark' || (pref === 'auto' && darkMq && darkMq.matches);
+  document.documentElement.classList.toggle('dark', dark);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#1B2330' : '#44546A');
+}
+darkMq?.addEventListener?.('change', applyTheme);
+applyTheme();
+
+/* =========================================================
    Réglages
    ========================================================= */
 function viewSettings(app) {
@@ -1360,6 +1529,10 @@ function viewSettings(app) {
       <div class="card"><h2>Mon compte</h2>
         ${S.mode === 'local' ? '<p>Mode essai (sans compte). Les données sont seulement sur cet appareil.</p>'
           : `<p>Compte : <b>${esc(S.user?.email || S.user?.displayName || '')}</b>.</p><button class="btn small" id="logout">Se déconnecter</button><p>La déconnexion efface aussi la copie de tes données gardée sur cet appareil.</p>`}
+      </div>
+      <div class="card"><h2>Apparence</h2>
+        <p>Le mode sombre est plus doux pour les yeux le soir. « Automatique » suit le réglage du téléphone ou de l'ordinateur.</p>
+        ${segHtml('theme', [['auto', 'Automatique'], ['light', '☀️ Clair'], ['dark', '🌙 Sombre']], localStorage.getItem('budget-theme') || 'auto')}
       </div>
       <div class="card"><h2>Point de départ</h2>
         <p>À régler une seule fois, au début : le mois où l'appli commence à compter, et l'argent que tu as à ce moment-là. Les soldes de chaque mois partent de là et se reportent tout seuls d'un mois à l'autre.</p>
@@ -1390,6 +1563,7 @@ function viewSettings(app) {
   $('#logout')?.addEventListener('click', () => store.signOut());
   $('#xlsGo').addEventListener('click', () => exportBtn(Number($('#xlsYear').value))());
   $('#xlImp').addEventListener('click', importSheet);
+  bindSeg(app, 'theme', v => { localStorage.setItem('budget-theme', v); applyTheme(); });
   $('#sDebut').addEventListener('change', e => store.mergeProfile({ debut: e.target.value }));
   const bindNum = (id, field) => $('#' + id).addEventListener('change', e => {
     const v = parseAmount(e.target.value || '0'); if (v == null) return toast('Montant non reconnu.');

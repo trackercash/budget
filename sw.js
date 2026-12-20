@@ -1,5 +1,5 @@
 // Garde l'appli disponible même sans réseau (dans la rue, dans le métro…).
-const CACHE = 'budget-v11';
+const CACHE = 'budget-v12';
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 

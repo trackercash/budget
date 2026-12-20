@@ -315,3 +315,84 @@ label.star input{width:18px;height:18px}
 details summary{cursor:pointer;font-size:14px;margin:8px 0;color:var(--ink)}
 .sum.imp{margin:6px 0 12px}
 .sum.imp thead th:first-child{text-align:left}
+
+/* ---------- lot 9 ---------- */
+/* pas de zoom automatique sur téléphone : champs à 16px minimum, pas de zoom au double toucher */
+html{touch-action:manipulation}
+@media (pointer:coarse){input,select,textarea{font-size:max(16px,1em)!important}}
+.sum input{font-size:16px}
+/* jours « Mardi 2 » : nom du jour au-dessus du chiffre */
+.grid .day{line-height:1.1;padding:2px 0}
+.grid .day .dn,.grid .day .dc{display:block;font-size:10px;font-weight:500;color:var(--muted)}
+.grid .day b{display:block;font-size:15px}
+.grid .day .dc{display:none}
+.grid:not(.compact):not(.narrow) .day{width:72px;min-width:72px}
+.grid.compact .day .dn,.grid.narrow .day .dn,.grid.slid .day .dn{display:none}
+.grid.compact .day .dc,.grid.narrow .day .dc,.grid.slid .day .dc{display:block}
+.grid.compact .day b,.grid.narrow .day b{font-size:14px}
+.grid.slid .day{width:34px;min-width:34px;max-width:34px}
+.grid.slid .day .dc{font-size:9px}
+.grid.slid .day b{font-size:13px}
+/* opérations prévues : en jaune, pas comptées */
+.grid .c.pv,.grid .c.pv:hover{background:#FFF2CC}
+.sum .pvrow th,.sum .pvrow td{background:#FFF8E1}
+.mbar-pv{background:#FFF2CC;color:#5C4A00;font-size:13px;text-align:center;padding:6px 10px}
+.btn.confirm{background:#FFF2CC;color:#5C4A00}
+/* recherche */
+.search .bar{margin-bottom:6px}
+.search .hint{margin:4px 2px 10px}
+.search .seg.scope{display:flex;margin-bottom:10px}
+.search .seg.scope button{flex:1}
+.search #sMonth,.search #sYear{margin-bottom:10px}
+.search .yearnav button{width:44px;height:38px}
+.sres .sres-h{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;font-size:14px;color:var(--muted);padding-bottom:6px;border-bottom:1px solid var(--line)}
+.sres .item{padding:10px 2px}
+@keyframes flashcell{0%,50%{background:#FFE08A}100%{background:inherit}}
+.grid td.flash1{animation:flashcell 2.2s ease-out;outline:2px solid var(--accent);outline-offset:-2px}
+
+/* ---------- mode sombre ---------- */
+html.dark{color-scheme:dark;
+  --slate:#263142; --slate-l:#2C384A; --green-l:#1D3024; --blue-l:#1B2B3C;
+  --red:#FF7A7A; --green:#4EDB86; --ink:#E5E9F0; --muted:#9AA6B6; --line:#364152;
+  --bg:#11161E; --card:#1A212C; --accent:#5B9BFF}
+html.dark .seg,html.dark .btn,html.dark .mp-m{background:#253041}
+html.dark .seg button.on,html.dark .seg.mini button.on{background:#3A475B;color:var(--ink)}
+html.dark .btn.primary{background:var(--accent);color:#fff}
+html.dark .btn.danger{background:#3A1F24;color:var(--red)}
+html.dark .other input,html.dark .quick button,html.dark .yearnav button,html.dark .yearnav a,html.dark .chips a,
+html.dark .tools button,html.dark .form input,html.dark .form select,html.dark .login input,html.dark .login .gbtn,
+html.dark .mp-btn,html.dark .mp-panel,html.dark .mp-y,html.dark .stepper .stb,html.dark .kpi,html.dark .mcard,
+html.dark .recapwrap,html.dark .sum,html.dark .tablewrap,html.dark .grid .c,html.dark .recap tbody th,html.dark .mbar-detail{background:var(--card);color:var(--ink)}
+html.dark .chips a.on{background:var(--accent);border-color:var(--accent);color:#fff}
+html.dark .grid .c:hover{background:#222C3A}
+html.dark .grid tr.motif .c{border-bottom-color:#2A3444}
+html.dark .grid .c.rec{background:#1F2530}
+html.dark .grid .c.pv,html.dark .grid .c.pv:hover{background:#4A3E12}
+html.dark .grid .lbl{color:var(--muted)}
+html.dark .grid .mois{color:var(--muted)}
+html.dark .grid .c.more{background:#1E2A3B}
+html.dark .grid.compact thead th,html.dark .grid.narrow thead th{background:var(--card)}
+html.dark .grid .tot1 .zero{color:#5F6B7B}
+html.dark .sum .final th,html.dark .sum .final td,html.dark .recap tr.total th,html.dark .recap tr.total td{background:#202938}
+html.dark .sum .recrow th,html.dark .sum .recrow td{background:#1F2530}
+html.dark .sum .pvrow th,html.dark .sum .pvrow td{background:#3A3215}
+html.dark .sum input{background:#1E2737;color:var(--ink)}
+html.dark .recap tr.now th,html.dark .recap tr.now td{background:#1E2A3B}
+html.dark .item,html.dark .rowbtn,html.dark .upc-item,html.dark .mbar-detail th,html.dark .mbar-detail td,html.dark table.mini th,html.dark table.mini td,html.dark .recap th,html.dark .recap td{border-color:#2A3444}
+html.dark .upc-item.is-star{background:#352E16}
+html.dark .banner{background:#3A3215;color:#F3DE9A;border-color:#4A4020}
+html.dark .banner.off{background:#3A1F24;color:#FFB4B4;border-color:#4C2A30}
+html.dark .mbar-pv,html.dark .btn.confirm{background:#4A3E12;color:#F7E3A1}
+html.dark #xlFile{background:#1E2737}
+html.dark #sheet .backdrop{background:rgba(0,0,0,.6)}
+html.dark .bar{box-shadow:none}
+html.dark .mempty span:first-child{color:var(--ink)}
+html.dark .big-link,html.dark .home-links a,html.dark .mcard .mh a{color:var(--ink)}
+html.dark .sum thead th,html.dark .recap thead th,html.dark .grid .tot1.h{color:var(--ink)}
+@keyframes flashrow-d{0%,40%{background:#5A4A10}100%{background:transparent}}
+html.dark .grid tr.flash .c,html.dark .grid tr.flash .lbl,html.dark .grid tr.flash .day{animation-name:flashrow-d}
+label.star input{flex:none;padding:0;min-width:18px}
+input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-search-decoration{-webkit-appearance:none;display:none}
+input[type=search]{-webkit-appearance:none;appearance:none}
+.kpi{min-width:0;padding:10px 6px}
+.kpi .v{font-size:clamp(13px,4.3vw,18px);white-space:nowrap}
