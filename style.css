@@ -451,7 +451,7 @@ input[type=search]{-webkit-appearance:none;appearance:none}
 .accpage .hint{margin:0;text-align:center}
 .row2{display:flex;gap:10px}.row2 .btn{flex:1}
 /* tableau : trait de la couleur du compte, nom du compte en vue complète */
-.grid td.c.acc{box-shadow:inset 3px 0 0 var(--acc)}
+.grid td.c.accx{box-shadow:inset 3px 0 0 var(--acc)}
 .grid td.c .an{font-size:10px;color:var(--muted);font-weight:400;margin-left:4px}
 .accsum{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;flex:1 1 100%}
 .accsum>b{flex:1 1 100%}
@@ -627,3 +627,8 @@ html.dark .homeview .dots{background:transparent}
   .top a.ic{padding:6px 7px}
   .top h1{font-size:16px}
 }
+/* bouton ± à côté d'un montant qui peut être négatif */
+.pmw{display:flex;gap:6px;align-items:stretch;min-width:0}
+.pmw input{flex:1;min-width:0}
+.pm{flex:none;width:44px;border:1px solid var(--line);border-radius:10px;background:#E6EAF0;font-size:20px;font-weight:600;color:var(--ink);padding:0}
+html.dark .pm{background:#253041;border-color:#2A3444}

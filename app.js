@@ -513,8 +513,11 @@ function toast(msg, action) {
   toastTimer = setTimeout(() => { el.hidden = true; }, action ? 6000 : 3000);
 }
 
+// position de la page quand une fenêtre s'ouvre : on y revient exactement en la fermant
+let sheetPos = null;
 function openSheet(html, mount) {
   const s = $('#sheet');
+  if (s.hidden) sheetPos = { y: window.scrollY, x: $('#tw')?.scrollLeft ?? null, view: location.hash };
   s.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true">${html}</div>`;
   s.hidden = false;
   $('#toast').hidden = true;
@@ -547,9 +550,27 @@ function fitPages() {
 }
 let fitT;
 window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { fitPages(); fitSheet(); }, 120); });
-function closeSheet() { const s = $('#sheet'); s.hidden = true; s.innerHTML = ''; }
+function closeSheet() {
+  const s = $('#sheet'); s.hidden = true; s.innerHTML = '';
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // referme le clavier
+  const pos = sheetPos; sheetPos = null;
+  if (!pos || pos.view !== location.hash) return;
+  // on remet la page où elle était (le clavier de l'iPhone et le tableau redessiné peuvent la déplacer)
+  const restore = () => { if (location.hash !== pos.view || !$('#sheet').hidden) return; window.scrollTo(0, pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
+  restore(); requestAnimationFrame(restore); setTimeout(restore, 120); setTimeout(restore, 400);
+}
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
 
+// bouton ± : le pavé numérique de l'iPhone n'a pas de touche « − »
+document.addEventListener('click', e => {
+  const b = e.target.closest('.pm'); if (!b) return;
+  e.preventDefault();
+  const i = b.parentElement.querySelector('input'); if (!i) return;
+  const v = i.value.trim();
+  i.value = /^[-−]/.test(v) ? v.replace(/^[-−]\s*/, '') : '-' + (v || '');
+  i.dispatchEvent(new Event('input', { bubbles: true }));
+  i.dispatchEvent(new Event('change', { bubbles: true }));
+});
 function segHtml(name, options, value, extra = '') {
   return `<div class="seg ${extra}" data-seg="${name}">` +
     options.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(v) === String(value) ? 'on' : ''}">${l}</button>`).join('') + '</div>';
@@ -1057,12 +1078,12 @@ function viewTable(app, arg) {
     const edge = ON ? ` style="--acc:${accColor(ac)}"` : '';
     const an = !ON ? '' : !MOVE(o.p) && S.profile.comptes?.[ac]?.d ? '' : MOVE(o.p) ? `<small class="an">${esc(accName(ac))} → ${esc(accName(accTo(o)))}</small>` : `<small class="an">${esc(accName(ac))}</small>`;
     if (compact) return [   // téléphone : le type (💳 💶 🏧) passe à côté du motif pour que le montant tienne en entier
-      `<td class="c${extra}${ON ? ' acc' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}><span class="tag">${TAG[o.p] || ''}</span>${o.kind === 'rec' ? '↻' : ''}${esc(o.m || '')}</td>`,
-      `<td class="c amt ${MOVE(o.p) ? 'ret' : cls(o.v)}${extra}${ON ? ' acc' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}>${esc(nf2.format(o.v / 100))}</td>`
+      `<td class="c${extra}${ON ? ' accx' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}><span class="tag">${TAG[o.p] || ''}</span>${o.kind === 'rec' ? '↻' : ''}${esc(o.m || '')}</td>`,
+      `<td class="c amt ${MOVE(o.p) ? 'ret' : cls(o.v)}${extra}${ON ? ' accx' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}>${esc(nf2.format(o.v / 100))}</td>`
     ];
     return [
-      `<td class="c${extra}${ON ? ' acc' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}>${o.kind === 'rec' ? '↻ ' : ''}${esc(o.m || '')}${an}</td>`,
-      `<td class="c amt ${MOVE(o.p) ? 'ret' : cls(o.v)}${extra}${ON ? ' acc' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}><span class="tag">${TAG[o.p] || ''}</span>${esc(money(o.v))}</td>`
+      `<td class="c${extra}${ON ? ' accx' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}>${o.kind === 'rec' ? '↻ ' : ''}${esc(o.m || '')}${an}</td>`,
+      `<td class="c amt ${MOVE(o.p) ? 'ret' : cls(o.v)}${extra}${ON ? ' accx' : ''}" data-id="${esc(o.id)}" title="${title}"${edge}><span class="tag">${TAG[o.p] || ''}</span>${esc(money(o.v))}</td>`
     ];
   };
 
@@ -1151,8 +1172,8 @@ function viewTable(app, arg) {
       ? `<tr><th>Solde de départ<div class="note">Somme des soldes de départ de tes comptes (Réglages › Mes comptes).</div></th>${cell(cu.esp)}${cell(cu.cb)}${cell(cu.esp + cu.cb)}</tr>`
       : isStart
       ? `<tr><th>Solde de départ<div class="note">L'argent que tu avais au début. À remplir une seule fois.</div></th>
-          <td><input inputmode="decimal" id="sEsp" value="${(S.profile.soldeEsp || 0) / 100}" aria-label="Solde de départ espèces"></td>
-          <td><input inputmode="decimal" id="sCpt" value="${(S.profile.soldeCpt || 0) / 100}" aria-label="Solde de départ compte"></td>
+          <td><span class="pmw"><input inputmode="decimal" id="sEsp" value="${(S.profile.soldeEsp || 0) / 100}" aria-label="Solde de départ espèces"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></td>
+          <td><span class="pmw"><input inputmode="decimal" id="sCpt" value="${(S.profile.soldeCpt || 0) / 100}" aria-label="Solde de départ compte"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></td>
           ${cell(cu.esp + cu.cb)}</tr>`
       : `<tr><th>Report des mois précédents</th>${cell(cu.esp)}${cell(cu.cb)}${cell(cu.esp + cu.cb)}</tr>`;
     $('#msum').innerHTML = `<table class="sum">
@@ -1343,7 +1364,7 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
       const d2 = now(); d2.setDate(d2.getDate() - Number(b.dataset.back)); $('#fD', p).value = isoDate(d2);
     }));
     $('#fV', p).addEventListener('input', e => { const s = e.target.value.trim(); if (s.startsWith('-') || s.startsWith('−')) fs.set(-1); else if (s.startsWith('+')) fs.set(1); });
-    if (isNew) setTimeout(() => $(o.m ? '#fV' : '#fM', p).focus(), 60);
+    if (isNew) setTimeout(() => $(o.m ? '#fV' : '#fM', p).focus({ preventScroll: true }), 60);
     $$('input', p).forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter' && i.type !== 'checkbox') { e.preventDefault(); $('#fSave', p).click(); } }));
     $('#fSave', p).addEventListener('click', () => {
       const a = parseAmount($('#fV', p).value);
@@ -2091,8 +2112,8 @@ function viewSettings(app, arg) {
 }
 function spDepHtml() {
   if (accOn()) return `<p style="margin:0">Argent au départ : espèces <b>${esc(money(S.profile.soldeEsp))}</b> · banque <b>${esc(money(S.profile.soldeCpt))}</b>. C'est la somme des soldes de départ de tes comptes (ci-dessus, « Mes comptes »).</p>`;
-  return `<div class="row"><label>Argent en espèces au départ<input id="sE" inputmode="decimal" value="${(S.profile.soldeEsp || 0) / 100}"></label>
-          <label>Argent sur le compte au départ<input id="sC" inputmode="decimal" value="${(S.profile.soldeCpt || 0) / 100}"></label></div>`;
+  return `<div class="row"><label>Argent en espèces au départ<span class="pmw"><input id="sE" inputmode="decimal" value="${(S.profile.soldeEsp || 0) / 100}"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></label>
+          <label>Argent sur le compte au départ<span class="pmw"><input id="sC" inputmode="decimal" value="${(S.profile.soldeCpt || 0) / 100}"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></label></div>`;
 }
 function accMgrHtml() {
   if (!accOn()) return accList().length ? `<p class="hint">Tes ${accList().length} comptes restent enregistrés : réactive l'option pour les retrouver.</p>` : '';
@@ -2112,14 +2133,15 @@ function accEditSheet(id) {
       <label>Nom<input id="aN" type="text" value="${esc(a.n)}" placeholder="Ex : Livret A, Coffre"></label>
       ${segHtml('aE', [['0', '💳 Banque'], ['1', '💶 Espèces']], a.e ? '1' : '0')}
       ${used ? '<p class="hint" style="margin:0">Ce compte a déjà des opérations : son type ne peut plus changer.</p>' : ''}
-      <label>Solde de départ (au 1er ${esc(kLabel(S.profile.debut || '2027-01').toLowerCase())})<input id="aV" type="text" inputmode="decimal" value="${a.v ? esc((a.v / 100).toFixed(2).replace('.', ',')) : ''}" placeholder="0,00"></label>
+      <label>Solde de départ (au 1er ${esc(kLabel(S.profile.debut || '2027-01').toLowerCase())})<span class="pmw"><input id="aV" type="text" inputmode="decimal" value="${a.v ? esc((a.v / 100).toFixed(2).replace('.', ',')) : ''}" placeholder="0,00"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></label>
+      <p class="hint" style="margin:0">Le clavier du téléphone n'a pas de signe moins : touche ± pour un solde négatif.</p>
       <div class="err" id="aErr"></div>
     </div>
     <button class="btn primary" id="aSave">Enregistrer</button>
     ${id ? '<button class="btn danger" id="aDel">Supprimer ce compte</button>' : ''}
     <button class="btn" data-close>Annuler</button>`, p => {
     const eSeg = bindSeg(p, 'aE', v => { if (used && v !== (a.e ? '1' : '0')) { eSeg.set(a.e ? '1' : '0'); toast('Ce compte a déjà des opérations : son type ne peut plus changer.'); } });
-    if (!id) setTimeout(() => $('#aN', p).focus(), 60);
+    if (!id) setTimeout(() => $('#aN', p).focus({ preventScroll: true }), 60);
     $('#aSave', p).addEventListener('click', () => {
       const n = $('#aN', p).value.trim(); if (!n) { $('#aErr', p).textContent = 'Donne un nom au compte.'; return; }
       const v = parseAmount($('#aV', p).value || '0'); if (v == null) { $('#aErr', p).textContent = 'Montant non reconnu, ex : 1 250,00'; return; }
