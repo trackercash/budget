@@ -288,9 +288,11 @@ function recDay(r, k) { const [y, m] = kParts(k); return Math.min(r.j, daysIn(y,
 function monthOps(k) {
   const mo = S.months[k] || {};
   const list = [];
-  for (const [id, o] of Object.entries(mo.ops || {})) list.push({ id, ...o, kind: 'op' });
   const skip = mo.skip || {};
   const tk = todayK(), td = now().getDate();
+  // une opération datée dans le futur se comporte comme un récurrent à venir : pâle, comptée le jour venu
+  // (une opération « prévu » garde sa règle : jaune jusqu'à ce qu'on la confirme)
+  for (const [id, o] of Object.entries(mo.ops || {})) list.push({ id, ...o, kind: 'op', fut: !o.pr && (k > tk || (k === tk && o.j > td)) });
   for (const [rid, r] of Object.entries(S.profile.recurrents || {})) {
     if (!recActive(r, k) || skip[rid]) continue;
     const j = recDay(r, k);
@@ -922,21 +924,28 @@ new MutationObserver(ms => { if (ms.some(m => m.type === 'childList' || (m.targe
 window.addEventListener('resize', pillSoon);
 
 // ---------- montants qui s'animent (chiffres qui défilent jusqu'à la valeur, 0,35 s) ----------
-const NUM_SEL = '.three b, .tile .big, .mbar-main b, .card.rc .big, .rc .pg2 b, .rtot b, .rtot i, .card .big';
+const NUM_SEL = '.three b, .tile .big, .mbar-main b, .card.rc .big, .rc .pg2 b, .rtot b, .rtot i, .rmini b, .rmini i, .card .big, .huge, .acc-tile b';
 const numLast = new Map();
 let numView = '';
-function animNums(fresh) {
+function pageIn(pgEl) {
+  if (!pgEl || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  pgEl.classList.remove('pin'); void pgEl.offsetWidth; pgEl.classList.add('pin');
+  clearTimeout(pgEl.__pin); pgEl.__pin = setTimeout(() => pgEl.classList.remove('pin'), 900);
+  animNums(false, pgEl);
+}
+function animNums(fresh, root) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const view = location.hash.split('/').slice(0, 2).join('/');
-  if (fresh || view !== numView) { numLast.clear(); numView = view; }
-  const els = [...document.querySelectorAll(NUM_SEL)].filter((e, i, a) => a.indexOf(e) === i);
-  els.forEach((el, i) => {
+  if (!root && (fresh || view !== numView)) { numLast.clear(); numView = view; }
+  const all = [...document.querySelectorAll(NUM_SEL)].filter((e, i, a) => a.indexOf(e) === i);
+  all.forEach((el, i) => {
+    if (root && !root.contains(el)) return;   // une page de l'accueil qui arrive : ses chiffres repartent de 0
     const txt = el.textContent, m = /([−+-]?)\s?(\d(?:[\d\u202f\u00a0 ]*\d)?)(,(\d+))?/.exec(txt);
     if (!m) return;
     const dec = m[4] ? m[4].length : 0, sign = m[1] === '−' || m[1] === '-' ? -1 : 1;
     const target = sign * Number(m[2].replace(/\D/g, '') + (dec ? '.' + m[4] : ''));
     const key = i + ':' + (el.className || el.tagName);
-    const from = numLast.has(key) ? numLast.get(key) : 0;
+    const from = !root && numLast.has(key) ? numLast.get(key) : 0;
     numLast.set(key, target);
     if (from === target || el.__anim) return;
     const t0 = performance.now(), D = 350, minus = m[1] === '−' ? '−' : '-';
@@ -1189,6 +1198,14 @@ function route() {
   const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch, depart: viewDepart };
   const fn = views[view] || viewHome;
   document.body.dataset.view = views[view] ? view || 'home' : 'home';
+  if (current.view === view && app.__nav && $('[data-view]', app)) {   // même page (ex. récap) : on change juste ce qui doit changer
+    app.__nav(arg);
+    document.body.classList.remove('enter'); void document.body.offsetWidth; document.body.classList.add('enter');
+    clearTimeout(route.ent); route.ent = setTimeout(() => document.body.classList.remove('enter'), 900);
+    requestAnimationFrame(() => { animNums(true); syncPills(); });
+    return;
+  }
+  app.__nav = null;
   current = { view, update: fn(app, arg) || null };
   document.body.classList.remove('enter'); void document.body.offsetWidth; document.body.classList.add('enter');
   clearTimeout(route.ent); route.ent = setTimeout(() => document.body.classList.remove('enter'), 900);
@@ -1439,7 +1456,7 @@ function drawAccPage() {
   el.innerHTML = `<div class="card cag">
       <div class="ctitle">Cagnotte totale</div><div class="cap">aujourd'hui, sur ${l.length} compte${l.length > 1 ? 's' : ''}</div>
       <div class="huge ${total < 0 ? 'neg' : 'pos'}">${esc(money(total))}</div>
-      <div class="split">${pos.map(a => `<i style="flex:${bal[a.id]};background:${accColor(a.id)}"></i>`).join('')}</div>
+      <div class="split">${pos.map((a, i) => `<i style="flex:${bal[a.id]};background:${accColor(a.id)};--i:${i}"></i>`).join('')}</div>
       <div class="legend">${pos.map(a => `<span>${accDot(a.id)}${esc(a.n)} ${Math.round(bal[a.id] / sumPos * 100)} %</span>`).join('')}</div>
     </div>
     <div class="acc-grid">${l.map(a => `<button type="button" class="acc-tile" data-acc="${esc(a.id)}">
@@ -1454,7 +1471,11 @@ function drawAccPage() {
 function bindPager(app) {
   const pg = $('#pager', app), dots = $$('#dots button', app);
   const at = () => Math.round(pg.scrollLeft / Math.max(1, pg.clientWidth));
-  const mark = () => { const i = at(); dots.forEach((b, j) => { b.classList.toggle('on', j === i); b.setAttribute('aria-selected', j === i); }); };
+  let shown = 0;
+  const mark = () => {
+    const i = at(); dots.forEach((b, j) => { b.classList.toggle('on', j === i); b.setAttribute('aria-selected', j === i); });
+    if (i !== shown) { shown = i; if (i > 0 && !isDesk()) pageIn(pg.children[i]); }   // page 2 ou 3 qui arrive : barres et chiffres s'animent
+  };
   pg.addEventListener('scroll', mark, { passive: true });
   dots.forEach(b => b.addEventListener('click', () => pg.scrollTo({ left: Number(b.dataset.pg) * pg.clientWidth, behavior: 'smooth' })));
   // sur ordinateur, les flèches du clavier changent aussi de page (hors des champs de saisie)
@@ -1507,7 +1528,7 @@ function accSheet(id, k = todayK()) {
 let upcAll = false;
 function upcomingItems() {
   const today = new Date(); today.setHours(0, 0, 0, 0);
-  const in30 = new Date(today); in30.setDate(in30.getDate() + 30);
+  const in30 = new Date(today.getFullYear(), today.getMonth() + 2, 0);   // fin du mois prochain
   const in1y = new Date(today); in1y.setFullYear(in1y.getFullYear() + 1);
   const lastK = mkey(in1y.getFullYear(), in1y.getMonth() + 1);
   const pinned = [], soon = [], seenRec = new Set();
@@ -1707,7 +1728,7 @@ function viewTable(app, arg) {
     const cu = cumulBefore(k);
     const isStart = k === (S.profile.debut || '2027-01');
     const fin = { esp: cu.esp + t.esp.diff, cb: cu.cb + t.cb.diff };
-    const nPv = list.filter(o => o.pr).length, nFut = list.filter(o => o.fut).length;
+    const nPv = list.filter(o => o.pr).length, nFut = list.filter(o => o.fut).length, futAll = list.every(o => !o.fut || o.kind === 'rec');
     const tPv = totalsOf(list.filter(o => o.pr), true), tFut = totalsOf(list.filter(o => o.fut), true);
     const tp = totalsOf(list, true);
     const finP = { esp: cu.esp + tp.esp.diff, cb: cu.cb + tp.cb.diff };
@@ -1731,8 +1752,8 @@ function viewTable(app, arg) {
         ${cumulRow}
         <tr class="final"><th>Solde fin de mois</th>${cell(fin.esp)}${cell(fin.cb)}${cell(fin.esp + fin.cb)}</tr>
         ${nPv ? `<tr class="pvrow"><th>Prévus (${nPv})<div class="note">Pas encore arrivés, pas comptés au-dessus.</div></th>${cell(tPv.esp.diff)}${cell(tPv.cb.diff)}${cell(tPv.all.diff)}</tr>` : ''}
-        ${nFut ? `<tr class="pvrow fut"><th>Récurrents à venir (${nFut})<div class="note">Comptés le jour où ils passent.</div></th>${cell(tFut.esp.diff)}${cell(tFut.cb.diff)}${cell(tFut.all.diff)}</tr>` : ''}
-        ${nPv || nFut ? `<tr class="pvrow final"><th>Solde prévisionnel<div class="note">${nPv ? 'Si les prévus arrivent et que' : 'Quand'} les récurrents à venir passent.</div></th>${cell(finP.esp)}${cell(finP.cb)}${cell(finP.esp + finP.cb)}</tr>` : ''}
+        ${nFut ? `<tr class="pvrow fut"><th>${futAll ? 'Récurrents à venir' : 'À venir'} (${nFut})<div class="note">Comptés le jour où ils passent.</div></th>${cell(tFut.esp.diff)}${cell(tFut.cb.diff)}${cell(tFut.all.diff)}</tr>` : ''}
+        ${nPv || nFut ? `<tr class="pvrow final"><th>Solde prévisionnel<div class="note">${nPv ? 'Si les prévus arrivent et que' : 'Quand'} ${futAll ? 'les récurrents à venir passent' : 'les opérations à venir passent'}.</div></th>${cell(finP.esp)}${cell(finP.cb)}${cell(finP.esp + finP.cb)}</tr>` : ''}
       </tbody></table></div>
       <div class="secth">Détails</div><div class="card tcard"><table class="sum details">
       <thead><tr><th></th><th>Espèces</th><th>Compte</th><th>Total</th></tr></thead>
@@ -2041,11 +2062,15 @@ function recManageSheet(id, r) {
    Récap de l'année
    ========================================================= */
 function viewRecap(app, arg) {
-  const yearMode = /^\d{4}$/.test(arg || '');
-  const k = /^\d{4}-\d{2}$/.test(arg || '') ? arg : yearMode ? (lastK().slice(0, 4) === arg ? lastK() : (arg === todayK().slice(0, 4) ? todayK() : `${arg}-12`)) : lastK();
-  const [y, m] = kParts(k);
-  sessionStorage.setItem('budget-rmode', yearMode ? 'y' : 'm');
-  if (!yearMode) setLastK(k);
+  let yearMode, k, y, m;
+  const parse = a => {
+    yearMode = /^\d{4}$/.test(a || '');
+    k = /^\d{4}-\d{2}$/.test(a || '') ? a : yearMode ? (lastK().slice(0, 4) === a ? lastK() : (a === todayK().slice(0, 4) ? todayK() : `${a}-12`)) : lastK();
+    [y, m] = kParts(k);
+    sessionStorage.setItem('budget-rmode', yearMode ? 'y' : 'm');
+    if (!yearMode) setLastK(k);
+  };
+  parse(arg);
   app.innerHTML = `<div data-view="recap" class="rview">
     <header class="top mhead">
       <div class="mt" id="rt" role="button" tabindex="0" aria-label="${yearMode ? "Changer d'année" : 'Changer de mois'} : glisse ou touche pour choisir">
@@ -2060,11 +2085,24 @@ function viewRecap(app, arg) {
   bindSwipe(rt, dir => slideTo(rt, dir, yearMode ? `#/recap/${y + dir}` : go(dir > 0 ? nextK(k) : prevK(k))),
     () => wheelSheet(k, yearMode, nk => { const h = go(nk); if (h !== location.hash) location.hash = h; }), rt.closest('header'));
   slideIn(rt);
-  $('#rseg').addEventListener('click', e => {
-    const b = e.target.closest('[data-r]'); if (!b) return;
-    if ((b.dataset.r === 'y') === yearMode) return;
+  // Mois / Année : réagit dès que le doigt touche (sans attendre la fin du toucher), et les boutons ne sont jamais recréés
+  const pickR = b => {
+    if (!b || (b.dataset.r === 'y') === yearMode) return;
+    $$('#rseg [data-r]').forEach(x => x.classList.toggle('on', x === b));
     location.hash = b.dataset.r === 'y' ? `#/recap/${y}` : `#/recap/${k}`;
-  });
+  };
+  $('#rseg').addEventListener('pointerdown', e => { if (e.button === 0) pickR(e.target.closest('[data-r]')); });
+  $('#rseg').addEventListener('click', e => { if (e.detail === 0) pickR(e.target.closest('[data-r]')); });   // clavier
+  // changement de mois ou de mode sans redessiner la page : seuls le titre et les chiffres changent
+  app.__nav = a => {
+    const wasYear = yearMode, oldK = k; parse(a);
+    rt.setAttribute('aria-label', `${yearMode ? "Changer d'année" : 'Changer de mois'} : glisse ou touche pour choisir`);
+    $('.yr', rt).innerHTML = `${yearMode ? 'Année entière' : y}${ICON.chevD}`;
+    $('h1', rt).textContent = yearMode ? y : MOIS[m - 1];
+    $$('#rseg [data-r]').forEach(x => x.classList.toggle('on', (x.dataset.r === 'y') === yearMode));
+    slideIn(rt);
+    if (wasYear !== yearMode || oldK !== k) { $('.rsc').scrollTop = 0; draw(); }
+  };
   const row = (label, val, opts = {}) => `<${opts.btn ? `button type="button" ${opts.btn}` : 'div'} class="row"><span class="in"><span class="tx"><b>${label}</b>${opts.sub ? `<span>${opts.sub}</span>` : ''}</span><span class="val ${opts.c || ''}">${val}</span>${opts.btn ? `<span class="chev">${ICON.chevR}</span>` : ''}</span></${opts.btn ? 'button' : 'div'}>`;
 
   function drawMonth(el = $('#rc')) {
@@ -2082,8 +2120,8 @@ function viewRecap(app, arg) {
       </div>
       <div class="secth">Solde</div><div class="list">
         ${row(isStart ? 'Solde de départ' : 'Report des mois précédents', esc(money(cu.esp + cu.cb)), { c: cls(cu.esp + cu.cb) })}
-        ${row('Solde fin de mois', esc(money(fin.esp + fin.cb)), { c: cls(fin.esp + fin.cb), sub: `Espèces ${esc(money(fin.esp))} · compte ${esc(money(fin.cb))}`, btn: ON ? 'data-kp="all"' : '' })}
-        ${nPv || nFut ? row('Solde prévisionnel', esc(money(finP)), { c: cls(finP), sub: [nPv ? `${nPv} prévu${nPv > 1 ? 's' : ''}` : '', nFut ? `${nFut} récurrent${nFut > 1 ? 's' : ''} à venir` : ''].filter(Boolean).join(' · ') }) : ''}
+        ${row('Solde fin de mois', esc(money(fin.esp + fin.cb)), { c: cls(fin.esp + fin.cb), sub: `Espèces ${esc(money(fin.esp))}<br>Compte ${esc(money(fin.cb))}`, btn: ON ? 'data-kp="all"' : '' })}
+        ${nPv || nFut ? row('Solde prévisionnel', esc(money(finP)), { c: cls(finP), sub: [nPv ? `${nPv} prévu${nPv > 1 ? 's' : ''}` : '', nFut ? (list.every(o => !o.fut || o.kind === 'rec') ? `${nFut} récurrent${nFut > 1 ? 's' : ''} à venir` : `${nFut} à venir`) : ''].filter(Boolean).join(' · ') }) : ''}
       </div>
       <div class="secth">Détails</div><div class="list">
         ${row('Récurrents', esc(signed(rc.esp + rc.cb)), { c: cls(rc.esp + rc.cb), sub: 'déjà passés, compris dans les totaux' })}
@@ -2536,12 +2574,19 @@ function drawUpcoming(el, mode = 'all') {
   if (mode === 'soon') {   // page 2 : prévus à confirmer + 30 prochains jours, 3 au plus
     const items = [...todo, ...soon];
     el.innerHTML = head('À venir', items.length, 'soon') +
-      `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty">Rien de prévu dans les 30 prochains jours.</div>'}</div>`;
+      `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty">Rien de prévu d\'ici la fin du mois prochain.</div>'}</div>`;
     return;
   }
   el.innerHTML = (mode !== 'soon-all' && pinned.length ? `<div class="secth">Épinglés</div><div class="list">${pinned.map(row).join('')}</div>` : '') +
     (mode !== 'pins-all' && todo.length ? `<div class="secth">Prévus à confirmer</div><div class="list">${todo.map(row).join('')}</div>` : '') +
-    (mode !== 'pins-all' ? `<div class="secth">30 prochains jours</div><div class="list">${soon.length ? soon.map(row).join('') : '<div class="empty">Rien de prévu.</div>'}</div>` : '');
+    (mode !== 'pins-all' ? byMonth(soon) : '');
+  function byMonth(list) {   // un sous-titre par mois : le reste de ce mois-ci, puis le mois prochain
+    const t = new Date(), groups = [[t.getFullYear(), t.getMonth()], [t.getFullYear() + (t.getMonth() === 11 ? 1 : 0), (t.getMonth() + 1) % 12]];
+    return groups.map(([gy, gm]) => {
+      const its = list.filter(it => it.date.getFullYear() === gy && it.date.getMonth() === gm);
+      return `<div class="secth">${esc(MOIS[gm])}${gy !== t.getFullYear() ? ` ${gy}` : ''}</div><div class="list">${its.length ? its.map(row).join('') : '<div class="empty">Rien de prévu.</div>'}</div>`;
+    }).join('');
+  }
 }
 
 /* =========================================================
@@ -2549,7 +2594,7 @@ function drawUpcoming(el, mode = 'all') {
    ========================================================= */
 const AV_COLORS = ['#FF9500', '#5856D6', '#34C759', '#FF2D55', '#007AFF', '#AF52DE', '#30B0C7', '#A2845E'];
 function viewRecurrents(app) {
-  app.innerHTML = `<div data-view="rec" class="scr rview2">
+  app.innerHTML = `<div data-view="rec" class="scr">
     <header class="top big"><div class="tt"><h1 class="large">Récurrents</h1></div><div class="acts"><span class="syncslot"></span><button type="button" class="icb blue" id="recNew" aria-label="Ajouter un récurrent">${ICON.plus}</button></div></header>
     ${banner()}
     <div id="recBody"></div></div>`;
@@ -2572,29 +2617,21 @@ function viewRecurrents(app) {
         <span class="val ${cls(r.v)}">${esc(signed(r.v))}</span>${ended ? '<span class="lnk">Reprendre</span>' : `<span class="chev">${ICON.chevR}</span>`}</span></button>`;
     };
     const deps = on.filter(([, r]) => r.v < 0), gains = on.filter(([, r]) => r.v > 0);
-    const keepY = $('#recBody .rscroll')?.scrollTop || 0;
     $('#recBody').innerHTML = !all.length
       ? `<div class="card emptycard"><p><b>Aucun récurrent pour le moment.</b></p><p class="cap">Loyer, abonnements, salaire : note-les ici une seule fois et choisis la fréquence. Ils s'ajoutent tout seuls à tes mois.</p><button type="button" class="btn primary" id="recNew2">Ajouter un récurrent</button></div>`
-      : `<div class="card rtot"><div class="rth">Total des récurrents</div>
+      : `<div class="rbub"><div class="card rtin">
+          <div class="rtot"><div class="rth">Total des récurrents</div>
           <div><span class="cap">Dépenses</span><b class="neg">${esc(money(totDep))}</b></div><div><span class="cap">Revenus</span><b class="pos">${esc(money(totGain))}</b></div>
           <div class="rpass"><span class="cap">Déjà passés ce mois-ci</span><i class="neg">${esc(money(dep))}</i></div><div class="rpass"><span class="cap">&nbsp;</span><i class="pos">${esc(money(gain))}</i></div></div>
-        <div class="rlab" aria-hidden="true">${deps.length ? 'Dépenses' : gains.length ? 'Revenus' : 'Terminés'}</div>
+          <div class="rmini" aria-hidden="true"><div><b class="neg">${esc(money(totDep))}</b><i class="neg">déjà ${esc(money(dep))}</i></div><div><b class="pos">${esc(money(totGain))}</b><i class="pos">déjà ${esc(money(gain))}</i></div></div>
+        </div></div>
         <div class="rscroll">
         ${deps.length ? `<div class="secth">Dépenses</div><div class="list">${deps.map(x => line(x, false)).join('')}</div>` : ''}
         ${gains.length ? `<div class="secth">Revenus</div><div class="list">${gains.map(x => line(x, false)).join('')}</div>` : ''}
         ${off.length ? `<div class="secth">Terminés</div><div class="list">${off.map(x => line(x, true)).join('')}</div><p class="hint">Ils restent visibles dans les mois où ils comptaient.</p>` : ''}
         </div>`;
     $('#recNew2')?.addEventListener('click', recAddSheet);
-    const rs = $('#recBody .rscroll'); if (rs) {
-      rs.scrollTop = keepY;
-      const lab = $('#recBody .rlab');
-      const upd = () => {   // le titre figé prend le nom de la section qui est arrivée en haut
-        const hs = [...rs.querySelectorAll('.secth')]; let cur = hs[0];
-        for (const h of hs) if (h.offsetTop - rs.offsetTop <= rs.scrollTop + 4) cur = h;
-        if (cur && lab.textContent !== cur.textContent) lab.textContent = cur.textContent;
-      };
-      rs.addEventListener('scroll', upd, { passive: true }); upd();
-    }
+    recBubble();
   }
   $('#recBody').addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
@@ -2607,6 +2644,39 @@ function viewRecurrents(app) {
   });
   draw();
   return draw;
+}
+// Récurrents : en descendant, l'encadré des totaux rétrécit en bulle figée en haut (suit le doigt, comme un grand titre iOS)
+const SCROLL_TL = typeof CSS !== 'undefined' && CSS.supports && CSS.supports('animation-timeline: scroll()');
+function recBubble() {
+  const b = $('.rbub'); if (!b) return;
+  const full = $('.rtot', b), mini = $('.rmini', b);
+  const measure = () => {
+    if (!b.isConnected) return;
+    const H = full.offsetHeight, h = mini.offsetHeight;
+    b.style.setProperty('--H', H + 'px'); b.style.setProperty('--h', h + 'px');
+    const pr = document.createElement('i'); pr.style.cssText = 'display:block;position:absolute;visibility:hidden;width:1px;height:var(--T)'; b.appendChild(pr);
+    const T = pr.offsetHeight || 22; pr.remove();   // place de la bulle sous le haut de l'écran
+    b.style.position = 'static';   // place réelle de l'encadré, sans l'effet collant
+    const y0 = b.getBoundingClientRect().top + window.scrollY; b.style.position = '';
+    b.style.setProperty('--ra', Math.max(0, y0 - T) + 'px'); b.style.setProperty('--rb', Math.max(1, y0 - T + H - h) + 'px');
+    b.__r = [Math.max(0, y0 - T), Math.max(1, y0 - T + H - h)];
+    scrub();
+  };
+  const anims = () => [b, $('.rtin', b), full, mini];
+  const scrub = () => {   // sans « animation-timeline » : on fait avancer les mêmes animations à la main
+    if (SCROLL_TL || !b.__r) return;
+    const [a, z] = b.__r, pr = Math.min(1, Math.max(0, (window.scrollY - a) / (z - a)));
+    for (const el of anims()) el.style.animationDelay = `${-pr}s`;
+  };
+  if (!SCROLL_TL) b.classList.add('js');
+  measure(); requestAnimationFrame(measure);
+  if (!recBubble.on) {
+    recBubble.on = true;
+    let raf = 0;
+    window.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; recBubble.scrub && recBubble.scrub(); }); }, { passive: true });
+    window.addEventListener('resize', () => recBubble.measure && recBubble.measure());
+  }
+  recBubble.scrub = scrub; recBubble.measure = measure;
 }
 function recAddSheet() {
   openSheet(`<div class="sbar"><button type="button" class="l" data-close>Annuler</button><h2>Nouveau récurrent</h2><button type="button" class="rt" id="rAdd">Ajouter</button></div>

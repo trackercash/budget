@@ -597,13 +597,6 @@ input.tin::placeholder{color:var(--ink3);opacity:1}
 #sheet .panel.tall .sbody{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:12px 0 calc(16px + var(--safe-b))}
 
 /* page Récurrents : haut figé, seule la liste défile (sous le dock) ; le titre de section reste en haut, remplacé par le suivant */
-body[data-view="recurrents"]{overflow:hidden;height:100vh;height:100dvh}
-.rview2{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;padding-bottom:0}
-.rview2>header,.rview2>.banner{flex:none}
-.rview2 #recBody{flex:1;min-height:0;display:flex;flex-direction:column}
-.rview2 #recBody>.card{flex:none}
-.rscroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;margin:0 -16px;padding:0 16px calc(var(--dock) + 40px)}
-@media (min-width:960px){.rscroll{padding-bottom:40px}}
 /* roulette du jour du mois */
 input.din{cursor:pointer;caret-color:transparent;font-size:16px}
 .dws .wheel{flex:0 0 120px}
@@ -618,9 +611,6 @@ input.din{cursor:pointer;caret-color:transparent;font-size:16px}
 .rtot .rpass{margin-top:10px;padding-top:10px;border-top:.5px solid var(--sep)}
 .rtot .rpass .cap{white-space:nowrap}
 .rtot .rpass i{display:block;font-style:normal;font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
-.rlab{flex:none;font-size:13px;color:var(--ink2);padding:22px 16px 7px}
-.rscroll{position:relative;contain:paint}
-.rscroll>.secth:first-child{display:none}
 /* roulettes : on peut glisser sur toute la largeur */
 .tws .wheel{flex:1 1 0}
 .tws .wheel.h:not(:only-child) div{text-align:right;padding-right:18px}
@@ -681,3 +671,32 @@ body.enter .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,
 @keyframes barup{from{transform:scaleY(0)}}
 @keyframes barx{from{transform:scaleX(0)}}
 @media (prefers-reduced-motion:reduce){body.enter .cd i,body.enter .yl .yb i{animation:none}.haspill>.sp{transition:none}}
+
+/* Récurrents : encadré des totaux qui rétrécit en bulle figée en haut quand on descend */
+.rbub{--T:calc(var(--safe-t) + 6px);--H:150px;--h:60px;position:sticky;top:calc(var(--T) - (var(--H) - var(--h)));z-index:6;height:calc(var(--H) + 8px);margin:6px 0 -8px}
+.rbub::before{content:"";position:absolute;left:-16px;right:-16px;top:-60px;bottom:0;background:var(--bg);opacity:0;pointer-events:none;animation:rb-cover 1s linear both paused}
+.rtin{position:absolute;left:0;right:0;top:0;bottom:8px;padding:0;overflow:hidden;animation:rb-top 1s linear both paused}
+.rtin .rtot{margin:0;padding:16px;animation:rb-full 1s linear both paused;transform-origin:50% 0}
+.rmini{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 16px;opacity:0;pointer-events:none;animation:rb-mini 1s linear both paused}
+.rmini b{display:block;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
+.rmini i{display:block;font-style:normal;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;opacity:.8;line-height:1.3}
+@keyframes rb-top{from{top:0}to{top:calc(var(--H) - var(--h))}}
+@keyframes rb-full{0%{opacity:1;transform:none}60%,100%{opacity:0;transform:scale(.97)}}
+@keyframes rb-mini{0%,30%{opacity:0;transform:translateY(4px)}85%,100%{opacity:1;transform:none}}
+@keyframes rb-cover{0%{opacity:0}30%,100%{opacity:1}}
+@supports (animation-timeline: scroll()){
+  .rbub::before,.rtin,.rtin .rtot,.rmini{animation-play-state:running;animation-duration:auto;animation-timeline:scroll(root block);animation-range:var(--ra,0px) var(--rb,100px)}
+}
+.rbub.js::before,.rbub.js .rtin,.rbub.js .rtot,.rbub.js .rmini{animation-play-state:paused;animation-duration:1s;animation-timeline:auto}
+/* téléphone : pas de barre de défilement (ordinateur : inchangé) */
+@media (max-width:899px), (pointer:coarse) and (max-width:1100px){
+  html,body,*{scrollbar-width:none}
+  html::-webkit-scrollbar,*::-webkit-scrollbar{display:none;width:0;height:0}
+}
+.row .tx>span:has(br){white-space:normal;line-height:1.35}
+/* accueil : les pages 2 et 3 s'animent quand on arrive dessus */
+.pg.pin .cd .up i,body.enter .cd .up i{transform-origin:50% 100%;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
+.pg.pin .cd .dn i,body.enter .cd .dn i{transform-origin:50% 0;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
+.pg.pin .split i,body.enter .split i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 40ms)}
+.pg.pin .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both}
+@media (prefers-reduced-motion:reduce){.pg.pin *,body.enter .split i{animation:none!important}}
