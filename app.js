@@ -20,8 +20,8 @@ const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️'
 const DEFAULT_COLS = 12;
 // icônes dessinées (elles prennent la couleur du texte : claires ou sombres selon le thème)
 const ICON = {
-  redo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.57 13.26A7.6 7.6 0 1 1 15.21 5.71" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M13.96 1.73L15.76 5.97L11.36 7.31" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  undo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(24 0) scale(-1 1)"><path d="M19.57 13.26A7.6 7.6 0 1 1 15.21 5.71" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M13.96 1.73L15.76 5.97L11.36 7.31" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></svg>',
+  redo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg>',
+  undo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>',
   gear: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></g></svg>',
   search: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9.6" cy="9.6" r="6.4" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="M14.4 14.4L20.6 20.6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg>'
 };
@@ -520,7 +520,7 @@ function toast(msg, action) {
 let sheetPos = null;
 function openSheet(html, mount) {
   const s = $('#sheet');
-  if (s.hidden) sheetPos = { y: window.scrollY, x: $('#tw')?.scrollLeft ?? null, view: location.hash };
+  if (s.hidden) sheetPos = { y: getY(), x: $('#tw')?.scrollLeft ?? null, view: location.hash };
   s.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
   s.hidden = false;
   $('#toast').hidden = true;
@@ -660,6 +660,10 @@ function fitPages() {
 }
 let fitT;
 window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { if (window.__desk !== isDesk()) { window.__desk = isDesk(); if (S.ready && current.view !== 'login' && $('#sheet').hidden) return route(); } fitPages(); fitSheet(); fitRecap(); }, 120); });
+// position de défilement de la page affichée (zone du tableau, sinon la page)
+const scroller = () => document.querySelector('.tscroll');
+const getY = () => scroller() ? scroller().scrollTop : window.scrollY;
+const setY = (y, smooth) => { const sc = scroller(); (sc || window).scrollTo({ top: y, behavior: smooth ? 'smooth' : 'auto' }); };
 function closeSheet() {
   const s = $('#sheet'); s.hidden = true; s.innerHTML = '';
   if (!$('#mpov')) document.body.classList.remove('dim');
@@ -667,7 +671,7 @@ function closeSheet() {
   const pos = sheetPos; sheetPos = null;
   if (!pos || pos.view !== location.hash) return;
   // on remet la page où elle était (le clavier de l'iPhone et le tableau redessiné peuvent la déplacer)
-  const restore = () => { if (location.hash !== pos.view || !$('#sheet').hidden) return; window.scrollTo(0, pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
+  const restore = () => { if (location.hash !== pos.view || !$('#sheet').hidden) return; setY(pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
   restore(); requestAnimationFrame(restore); setTimeout(restore, 120); setTimeout(restore, 400);
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden && !$('#tpov') && !$('#mpov')) closeSheet(); });
@@ -845,10 +849,10 @@ document.addEventListener('click', e => {
   const target = v === 'tableau' ? `#/tableau/${lastK()}` : v === 'recap' ? (sessionStorage.getItem('budget-rmode') === 'y' ? `#/recap/${lastK().slice(0, 4)}` : `#/recap/${lastK()}`) : `#/${v}`;
   if (v === '' && (location.hash === '' || location.hash === '#/' || location.hash === '#')) {   // déjà sur l'accueil : retour à la page de saisie
     const pg = $('#pager'); if (pg) pg.scrollTo({ left: 0, behavior: 'smooth' });
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setY(0, true);
     return;
   }
-  if (location.hash === target) { window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (location.hash === target) { setY(0, true); return; }
   location.hash = target;
 });
 
@@ -1337,18 +1341,18 @@ function viewTable(app, arg) {
       </div>
       <div class="pop" id="legend" hidden></div>
     </div>
-    <div id="restoreSlot"></div>
+    <div class="tscroll"><div id="restoreSlot"></div>
     <div id="tw"></div>
-    <div class="monthsum" id="msum"></div>
+    <div class="monthsum" id="msum"></div></div>
     <div id="fade"></div>
     <div id="mbar"></div></div>`;
   const mt = $('#mt');
   // en changeant de mois, on reste au même endroit : même jour, ou le total du mois si on y était
   const keepPlace = () => {
-    const top = $('.stick').getBoundingClientRect().bottom;
+    const top = $('.tscroll').getBoundingClientRect().top, sc = $('.tscroll');
     let a = null;
-    if (window.scrollY < 4) a = null;
-    else if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4) a = { end: 1 };
+    if (sc.scrollTop < 4) a = null;
+    else if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) a = { end: 1 };
     else {
       const ms = $('#msum'), r = [...$$('#tw [data-d]')].find(x => x.getBoundingClientRect().bottom > top + 1);
       if (!r || (ms && ms.getBoundingClientRect().top <= top + 1)) a = { sum: ms ? ms.getBoundingClientRect().top - top : 0 };
@@ -1364,7 +1368,7 @@ function viewTable(app, arg) {
     const b = e.target.closest('button'); if (!b || b.dataset.v === vue) return;
     vue = b.dataset.v; localStorage.setItem('budget-vue', vue);
     $$('#vue button').forEach(x => x.classList.toggle('on', x === b));
-    draw(); window.scrollTo(0, 0);
+    draw(); setY(0);
   });
   $('#goToday').addEventListener('click', () => {
     if (k !== todayK()) { sessionStorage.setItem('budget-today', '1'); location.hash = `#/tableau/${todayK()}`; return; }
@@ -1417,7 +1421,7 @@ function viewTable(app, arg) {
         const more = ops.length > 3 ? ops.length - 3 : 0;
         rows += `<div class="dayrow ${d % 2 ? '' : 'alt'} ${iso === todayIso ? 'today' : ''}" data-d="${d}">
           <button type="button" class="dcol" data-dayx="${d}" aria-label="Voir le ${d}"><span>${JOURS_C[wday(y, m, d)]}</span><b>${d}</b></button>
-          <div class="cw ${more ? 'hasmore' : ''}"><div class="cells">${cells}</div>${more ? `<button type="button" class="nx" aria-label="Voir la suite">+${more}${ICON.chevR}</button>` : ''}</div>
+          <div class="cw ${more ? 'hasmore more' : ''}"><div class="cells">${cells}</div>${more ? `<button type="button" class="nx" aria-label="Voir la suite">+${more}${ICON.chevR}</button>` : ''}</div>
           <div class="tot">${t.all.dep ? `<span class="neg">−${esc(nf2.format(t.all.dep / 100))}</span>` : ''}${t.all.gain ? `<span class="pos">+${esc(nf2.format(t.all.gain / 100))}</span>` : ''}${!t.all.dep && !t.all.gain ? '<span class="z">—</span>' : ''}</div></div>`;
       }
       tw.className = 'tv';
@@ -1430,7 +1434,7 @@ function viewTable(app, arg) {
           const atEnd = c.scrollLeft + c.clientWidth >= c.scrollWidth - 3;
           const right = c.getBoundingClientRect().right + 3;
           const hidden = atEnd ? 0 : ops.filter(o => !o.classList.contains('addc') && o.getBoundingClientRect().right > right).length;
-          cw.classList.toggle('hasmore', hidden > 0);
+          cw.classList.toggle('more', hidden > 0);
           nx.firstChild.textContent = '+' + hidden;
         };
         upd();
@@ -1539,8 +1543,9 @@ function viewTable(app, arg) {
   });
   const rowOf = d => $(`#tw [data-d="${d}"]`);
   const centerOn = el => {
-    const y0 = el.getBoundingClientRect().top + window.scrollY - window.innerHeight / 2 + 30;
-    window.scrollTo({ top: Math.max(0, y0), behavior: 'smooth' });
+    const sc = $('.tscroll'), box = sc.getBoundingClientRect();
+    const y0 = el.getBoundingClientRect().top - box.top + sc.scrollTop - sc.clientHeight / 2 + 60;
+    setY(Math.max(0, y0), true);
   };
   function scrollToToday() {
     let r = rowOf(now().getDate());
@@ -1556,13 +1561,13 @@ function viewTable(app, arg) {
     sessionStorage.removeItem('budget-place');
     const place = () => {
       if (!a) return;
-      const top = $('.stick').getBoundingClientRect().bottom;
-      if (a.end) return window.scrollTo(0, document.documentElement.scrollHeight);
-      if (a.sum != null) { const ms = $('#msum'); if (ms) window.scrollTo(0, window.scrollY + ms.getBoundingClientRect().top - top - a.sum); return; }
+      const sc = $('.tscroll'), top = sc.getBoundingClientRect().top;
+      if (a.end) return setY(sc.scrollHeight);
+      if (a.sum != null) { const ms = $('#msum'); if (ms) setY(sc.scrollTop + ms.getBoundingClientRect().top - top - a.sum); return; }
       const d = Math.min(a.d, daysIn(y, m));
       let r = rowOf(d);
       if (!r) { const all = $$('#tw [data-d]'); r = all.reduce((best, x) => !best || Math.abs(Number(x.dataset.d) - d) < Math.abs(Number(best.dataset.d) - d) ? x : best, null); }   // vue Liste : le jour le plus proche
-      if (r) window.scrollTo(0, window.scrollY + r.getBoundingClientRect().top - top - (r.dataset.d == d ? a.off : 0));
+      if (r) setY(sc.scrollTop + r.getBoundingClientRect().top - top - (r.dataset.d == d ? a.off : 0));
     };
     S.keepScroll = true; place(); requestAnimationFrame(place);
   }
