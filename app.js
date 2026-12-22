@@ -929,8 +929,8 @@ const numLast = new Map();
 let numView = '';
 function pageIn(pgEl) {
   if (!pgEl || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  pgEl.classList.remove('pin'); void pgEl.offsetWidth; pgEl.classList.add('pin');
-  clearTimeout(pgEl.__pin); pgEl.__pin = setTimeout(() => pgEl.classList.remove('pin'), 900);
+  pgEl.classList.remove('pin', 'pre'); void pgEl.offsetWidth; pgEl.classList.add('pin');
+  clearTimeout(pgEl.__pin); pgEl.__pin = setTimeout(() => pgEl.classList.remove('pin'), 2000);
   animNums(false, pgEl);
 }
 function animNums(fresh, root) {
@@ -948,12 +948,12 @@ function animNums(fresh, root) {
     const from = !root && numLast.has(key) ? numLast.get(key) : 0;
     numLast.set(key, target);
     if (from === target || el.__anim) return;
-    const t0 = performance.now(), D = 350, minus = m[1] === '−' ? '−' : '-';
+    const t0 = performance.now(), D = root ? 1100 : 350, minus = m[1] === '−' ? '−' : '-';
     const fmt = v => { const a = Math.abs(v).toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }); const sg = v < 0 ? minus : (m[1] === '+' && v > 0 ? '+' : ''); return txt.slice(0, m.index) + (sg ? sg + (m[0].charAt(1) === ' ' ? ' ' : '') : '') + a + txt.slice(m.index + m[0].length); };
     el.__anim = true;
     const step = now2 => {
       if (!el.isConnected) return;
-      const k = Math.min(1, (now2 - t0) / D), e = 1 - Math.pow(1 - k, 3);
+      const k = Math.min(1, (now2 - t0) / D), e = 1 - Math.pow(1 - k, root ? 4 : 3);
       if (k < 1) { el.textContent = fmt(from + (target - from) * e); requestAnimationFrame(step); }
       else { el.textContent = txt; el.__anim = false; }
     };
@@ -1471,10 +1471,19 @@ function drawAccPage() {
 function bindPager(app) {
   const pg = $('#pager', app), dots = $$('#dots button', app);
   const at = () => Math.round(pg.scrollLeft / Math.max(1, pg.clientWidth));
-  let shown = 0;
+  // pages 2 et 3 : barres et chiffres attendent, cachés, puis se déploient en douceur quand la page est bien arrivée
+  const pages = [...pg.children];
+  if (!isDesk() && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) pages.slice(1).forEach(x => x.classList.add('pre'));
   const mark = () => {
     const i = at(); dots.forEach((b, j) => { b.classList.toggle('on', j === i); b.setAttribute('aria-selected', j === i); });
-    if (i !== shown) { shown = i; if (i > 0 && !isDesk()) pageIn(pg.children[i]); }   // page 2 ou 3 qui arrive : barres et chiffres s'animent
+    if (isDesk()) return;
+    const w = Math.max(1, pg.clientWidth);
+    pages.forEach((x, j) => {
+      if (!j) return;
+      const vis = 1 - Math.min(1, Math.abs(pg.scrollLeft - j * w) / w);
+      if (vis >= .6 && x.classList.contains('pre')) pageIn(x);
+      else if (vis <= .02 && !x.classList.contains('pre') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) { x.classList.remove('pin'); x.classList.add('pre'); }
+    });
   };
   pg.addEventListener('scroll', mark, { passive: true });
   dots.forEach(b => b.addEventListener('click', () => pg.scrollTo({ left: Number(b.dataset.pg) * pg.clientWidth, behavior: 'smooth' })));
@@ -2613,7 +2622,7 @@ function viewRecurrents(app) {
     const line = ([id, r], ended) => {
       const col = accOn() ? accColor(accOf(r)) : AV_COLORS[[...(r.m || '?')].reduce((x, c) => x + c.charCodeAt(0), 0) % AV_COLORS.length];
       return `<button type="button" class="row" data-act="${ended ? 'resume' : 'edit'}" data-id="${esc(id)}"><span class="av" style="background:${col}">${esc((r.m || '?').trim().charAt(0).toUpperCase())}</span>
-        <span class="in"><span class="tx"><b>${esc(r.m)}${r.s ? ` <span class="st">${ICON.starF}</span>` : ''}</b><span>${accOn() ? esc(accName(accOf(r))) + ' · ' : ''}le ${r.j} · ${esc(freqLabel(r.f).toLowerCase())}${ended || r.fin ? ` · ${esc(kShort(r.debut))} → ${esc(kShort(r.fin))}` : ''}</span></span>
+        <span class="in"><span class="tx"><b>${esc(r.m)}${r.s ? ` <span class="st">${ICON.starF}</span>` : ''}</b><span class="rs1">Le ${r.j} · ${esc(freqLabel(r.f).toLowerCase())}</span>${(() => { const l2 = [accOn() ? esc(accName(accOf(r))) : '', ended || r.fin ? `${esc(kShort(r.debut))} → ${esc(kShort(r.fin))}` : ''].filter(Boolean).join(' · '); return l2 ? `<span class="rs2">${l2}</span>` : ''; })()}</span>
         <span class="val ${cls(r.v)}">${esc(signed(r.v))}</span>${ended ? '<span class="lnk">Reprendre</span>' : `<span class="chev">${ICON.chevR}</span>`}</span></button>`;
     };
     const deps = on.filter(([, r]) => r.v < 0), gains = on.filter(([, r]) => r.v > 0);
@@ -2623,7 +2632,7 @@ function viewRecurrents(app) {
           <div class="rtot"><div class="rth">Total des récurrents</div>
           <div><span class="cap">Dépenses</span><b class="neg">${esc(money(totDep))}</b></div><div><span class="cap">Revenus</span><b class="pos">${esc(money(totGain))}</b></div>
           <div class="rpass"><span class="cap">Déjà passés ce mois-ci</span><i class="neg">${esc(money(dep))}</i></div><div class="rpass"><span class="cap">&nbsp;</span><i class="pos">${esc(money(gain))}</i></div></div>
-          <div class="rmini" aria-hidden="true"><div><b class="neg">${esc(money(totDep))}</b><i class="neg">déjà ${esc(money(dep))}</i></div><div><b class="pos">${esc(money(totGain))}</b><i class="pos">déjà ${esc(money(gain))}</i></div></div>
+          <div class="rmini" aria-hidden="true"><div><b class="neg">${esc(money(totDep))}</b><i class="neg">passé ${esc(money(dep))}</i></div><div><b class="pos">${esc(money(totGain))}</b><i class="pos">passé ${esc(money(gain))}</i></div></div>
         </div></div>
         <div class="rscroll">
         ${deps.length ? `<div class="secth">Dépenses</div><div class="list">${deps.map(x => line(x, false)).join('')}</div>` : ''}

@@ -674,20 +674,18 @@ body.enter .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,
 
 /* Récurrents : encadré des totaux qui rétrécit en bulle figée en haut quand on descend */
 .rbub{--T:calc(var(--safe-t) + 6px);--H:150px;--h:60px;position:sticky;top:calc(var(--T) - (var(--H) - var(--h)));z-index:6;height:calc(var(--H) + 8px);margin:6px 0 -8px}
-.rbub::before{content:"";position:absolute;left:-16px;right:-16px;top:-60px;bottom:0;background:var(--bg);opacity:0;pointer-events:none;animation:rb-cover 1s linear both paused}
 .rtin{position:absolute;left:0;right:0;top:0;bottom:8px;padding:0;overflow:hidden;animation:rb-top 1s linear both paused}
 .rtin .rtot{margin:0;padding:16px;animation:rb-full 1s linear both paused;transform-origin:50% 0}
 .rmini{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 16px;opacity:0;pointer-events:none;animation:rb-mini 1s linear both paused}
 .rmini b{display:block;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
 .rmini i{display:block;font-style:normal;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;opacity:.8;line-height:1.3}
-@keyframes rb-top{from{top:0}to{top:calc(var(--H) - var(--h))}}
+@keyframes rb-top{from{top:0;background-color:var(--card);box-shadow:0 0 0 rgba(0,0,0,0)}to{top:calc(var(--H) - var(--h));background-color:color-mix(in srgb,var(--bub,var(--card)) 84%,transparent);box-shadow:0 0 0 .5px rgba(128,128,128,.28),0 8px 26px rgba(0,0,0,.16)}}
 @keyframes rb-full{0%{opacity:1;transform:none}60%,100%{opacity:0;transform:scale(.97)}}
 @keyframes rb-mini{0%,30%{opacity:0;transform:translateY(4px)}85%,100%{opacity:1;transform:none}}
-@keyframes rb-cover{0%{opacity:0}30%,100%{opacity:1}}
 @supports (animation-timeline: scroll()){
-  .rbub::before,.rtin,.rtin .rtot,.rmini{animation-play-state:running;animation-duration:auto;animation-timeline:scroll(root block);animation-range:var(--ra,0px) var(--rb,100px)}
+  .rtin,.rtin .rtot,.rmini{animation-play-state:running;animation-duration:auto;animation-timeline:scroll(root block);animation-range:var(--ra,0px) var(--rb,100px)}
 }
-.rbub.js::before,.rbub.js .rtin,.rbub.js .rtot,.rbub.js .rmini{animation-play-state:paused;animation-duration:1s;animation-timeline:auto}
+.rbub.js .rtin,.rbub.js .rtot,.rbub.js .rmini{animation-play-state:paused;animation-duration:1s;animation-timeline:auto}
 /* téléphone : pas de barre de défilement (ordinateur : inchangé) */
 @media (max-width:899px), (pointer:coarse) and (max-width:1100px){
   html,body,*{scrollbar-width:none}
@@ -695,8 +693,21 @@ body.enter .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,
 }
 .row .tx>span:has(br){white-space:normal;line-height:1.35}
 /* accueil : les pages 2 et 3 s'animent quand on arrive dessus */
-.pg.pin .cd .up i,body.enter .cd .up i{transform-origin:50% 100%;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
-.pg.pin .cd .dn i,body.enter .cd .dn i{transform-origin:50% 0;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
-.pg.pin .split i,body.enter .split i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 40ms)}
-.pg.pin .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both}
+body.enter .split i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 40ms)}
+/* pages 2 et 3 : en attente (cachées), puis déploiement lent et doux à l'arrivée */
+.pg .three b,.pg .tile .big,.pg .huge,.pg .acc-tile b,.pg .card .big{transition:opacity .7s cubic-bezier(.25,.1,.25,1)}
+.pg.pre .three b,.pg.pre .tile .big,.pg.pre .huge,.pg.pre .acc-tile b,.pg.pre .card .big{opacity:0;transition:none}
+.pg.pre .cd .up i{transform:scaleY(0);transform-origin:50% 100%}
+.pg.pre .cd .dn i{transform:scaleY(0);transform-origin:50% 0}
+.pg.pre .split i{transform:scaleX(0);transform-origin:0 50%}
+.pg.pin .cd .up i{transform-origin:50% 100%;animation:barup 1.1s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(120ms + var(--i,0) * 16ms)}
+.pg.pin .cd .dn i{transform-origin:50% 0;animation:barup 1.1s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(120ms + var(--i,0) * 16ms)}
+.pg.pin .split i{transform-origin:0 50%;animation:barx 1.2s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(150ms + var(--i,0) * 90ms)}
 @media (prefers-reduced-motion:reduce){.pg.pin *,body.enter .split i{animation:none!important}}
+.rtin{-webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8)}
+.rbub{pointer-events:none}.rtin{pointer-events:auto}
+/* Récurrents : la liste s'efface doucement sous la bande du haut, sans fond autour de la bulle */
+body[data-view="recurrents"] #topfill::after{content:"";position:absolute;left:0;right:0;top:100%;height:14px;background:linear-gradient(var(--bg),transparent)}
+.row .tx>span.rs1{}
+.row .tx>span.rs2{margin-top:0}
+html.dark .rbub{--bub:var(--card2)}
