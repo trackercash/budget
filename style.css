@@ -662,3 +662,22 @@ input.din{cursor:pointer;caret-color:transparent;font-size:16px}
 input.dpin{cursor:pointer;caret-color:transparent;font-size:16px}
 input.dpin::placeholder{color:var(--ink3);opacity:1}
 .fqb{align-self:flex-start}
+
+/* pastille qui glisse d'un choix à l'autre */
+.haspill{position:relative}
+.haspill>button{position:relative;z-index:1}
+.haspill>.sp{position:absolute;left:0;top:0;z-index:0;pointer-events:none;transition:transform .28s cubic-bezier(.3,.9,.3,1),width .28s cubic-bezier(.3,.9,.3,1),height .28s cubic-bezier(.3,.9,.3,1),opacity .2s;will-change:transform}
+.seg.haspill>.sp{border-radius:8px;background:var(--raise);box-shadow:0 2px 6px rgba(0,0,0,.12)}
+.seg.mini.haspill>.sp{border-radius:8px}
+.vseg.haspill>.sp{border-radius:7px;background:var(--raise);box-shadow:0 2px 6px rgba(0,0,0,.12)}
+#tabs.haspill>.sp{border-radius:32px;background:var(--fill)}
+@media (min-width:900px){#tabs.haspill>.sp{border-radius:10px}}
+.seg.haspill>button.on,.vseg.haspill>button.on,#tabs.haspill>button.on{background:transparent;box-shadow:none}
+.seg.haspill>button,.vseg.haspill>button,#tabs.haspill>button{transition:color .2s}
+/* barres des graphiques : elles poussent quand on arrive sur la page (n'empêchent jamais de toucher) */
+body.enter .cd .up i{transform-origin:50% 100%;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
+body.enter .cd .dn i{transform-origin:50% 0;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
+body.enter .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both}
+@keyframes barup{from{transform:scaleY(0)}}
+@keyframes barx{from{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){body.enter .cd i,body.enter .yl .yb i{animation:none}.haspill>.sp{transition:none}}

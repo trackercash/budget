@@ -804,7 +804,8 @@ function dragToClose(pn, bd, dirty, close, host) {
       if (dirty && dirty(pn)) { back(); askDiscard(host, close); return; }
       const dur = Math.max(.2, Math.min(.32, (h - dy) / Math.max(1.2, v) / 1000));
       place(h + 40, `${dur}s cubic-bezier(.3,.6,.4,1)`);
-      setTimeout(close, dur * 1000 - 10);
+      host.style.pointerEvents = 'none';
+      setTimeout(() => { host.style.pointerEvents = ''; close(); }, dur * 1000 - 10);
     } else back();
   };
   pn.addEventListener('touchend', end);
@@ -867,7 +868,9 @@ function closeSheet() {
   const pos = sheetPos; sheetPos = null;
   if (!pos || pos.view !== location.hash) return;
   // on remet la page où elle était (le clavier de l'iPhone et le tableau redessiné peuvent la déplacer)
-  const restore = () => { if (location.hash !== pos.view || !$('#sheet').hidden) return; setY(pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
+  let touched = false; const stop = () => { touched = true; };
+  ['touchstart', 'wheel', 'pointerdown', 'keydown'].forEach(t => window.addEventListener(t, stop, { once: true, passive: true, capture: true }));
+  const restore = () => { if (touched || location.hash !== pos.view || !$('#sheet').hidden) return; setY(pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
   restore(); requestAnimationFrame(restore); setTimeout(restore, 120); setTimeout(restore, 400);
 }
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden && !$('#tpov') && !$('#mpov')) closeSheet(); });
@@ -886,6 +889,69 @@ function segHtml(name, options, value, extra = '') {
   return `<div class="seg ${extra}" data-seg="${name}">` +
     options.map(([v, l]) => `<button type="button" data-v="${v}" class="${String(v) === String(value) ? 'on' : ''}">${l}</button>`).join('') + '</div>';
 }
+const PILL_SEL = '.seg:not(.accs):not(.pills), .vseg, #tabs';
+const pillLast = new Map();   // dernière position de chaque pastille : elle part de là quand la page est redessinée
+const pillKey = c => c.id || c.dataset.seg || c.className;
+function syncPills() {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const c of document.querySelectorAll(PILL_SEL)) {
+    const on = c.querySelector(':scope > button.on'); let sp = c.querySelector(':scope > .sp');
+    if (!on || !c.getClientRects().length) { if (sp) sp.style.opacity = '0'; continue; }
+    c.classList.add('haspill');   // la boîte devient le repère des positions
+    const r = { x: on.offsetLeft, y: on.offsetTop, w: on.offsetWidth, h: on.offsetHeight };
+    const k = pillKey(c);
+    if (!sp) {
+      sp = document.createElement('span'); sp.className = 'sp'; sp.setAttribute('aria-hidden', 'true');
+      const from = pillLast.get(k) || r;
+      sp.style.cssText = `width:${from.w}px;height:${from.h}px;transform:translate(${from.x}px,${from.y}px);transition:none`;
+      c.prepend(sp); c.classList.add('haspill');
+      void sp.offsetWidth;
+    }
+    const st = `${r.w}|${r.h}|${r.x}|${r.y}`;
+    if (sp.dataset.st !== st) {
+      sp.dataset.st = st; sp.style.transition = ''; sp.style.opacity = '';
+      sp.style.width = r.w + 'px'; sp.style.height = r.h + 'px'; sp.style.transform = `translate(${r.x}px,${r.y}px)`;
+    }
+    pillLast.set(k, r);
+  }
+}
+let pillRaf = 0;
+const pillSoon = () => { if (!pillRaf) pillRaf = requestAnimationFrame(() => { pillRaf = 0; syncPills(); }); };
+new MutationObserver(ms => { if (ms.some(m => m.type === 'childList' || (m.target.tagName === 'BUTTON' && m.target.parentElement?.matches?.(PILL_SEL)) || m.attributeName === 'hidden')) pillSoon(); })
+  .observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden'] });
+window.addEventListener('resize', pillSoon);
+
+// ---------- montants qui s'animent (chiffres qui défilent jusqu'à la valeur, 0,35 s) ----------
+const NUM_SEL = '.three b, .tile .big, .mbar-main b, .card.rc .big, .rc .pg2 b, .rtot b, .rtot i, .card .big';
+const numLast = new Map();
+let numView = '';
+function animNums(fresh) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const view = location.hash.split('/').slice(0, 2).join('/');
+  if (fresh || view !== numView) { numLast.clear(); numView = view; }
+  const els = [...document.querySelectorAll(NUM_SEL)].filter((e, i, a) => a.indexOf(e) === i);
+  els.forEach((el, i) => {
+    const txt = el.textContent, m = /([−+-]?)\s?(\d(?:[\d\u202f\u00a0 ]*\d)?)(,(\d+))?/.exec(txt);
+    if (!m) return;
+    const dec = m[4] ? m[4].length : 0, sign = m[1] === '−' || m[1] === '-' ? -1 : 1;
+    const target = sign * Number(m[2].replace(/\D/g, '') + (dec ? '.' + m[4] : ''));
+    const key = i + ':' + (el.className || el.tagName);
+    const from = numLast.has(key) ? numLast.get(key) : 0;
+    numLast.set(key, target);
+    if (from === target || el.__anim) return;
+    const t0 = performance.now(), D = 350, minus = m[1] === '−' ? '−' : '-';
+    const fmt = v => { const a = Math.abs(v).toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }); const sg = v < 0 ? minus : (m[1] === '+' && v > 0 ? '+' : ''); return txt.slice(0, m.index) + (sg ? sg + (m[0].charAt(1) === ' ' ? ' ' : '') : '') + a + txt.slice(m.index + m[0].length); };
+    el.__anim = true;
+    const step = now2 => {
+      if (!el.isConnected) return;
+      const k = Math.min(1, (now2 - t0) / D), e = 1 - Math.pow(1 - k, 3);
+      if (k < 1) { el.textContent = fmt(from + (target - from) * e); requestAnimationFrame(step); }
+      else { el.textContent = txt; el.__anim = false; }
+    };
+    requestAnimationFrame(step);
+  });
+}
+
 function bindSeg(root, name, onChange) {
   const seg = $(`[data-seg="${name}"]`, root);
   const show = seg.classList.contains('accs') ? glide(seg) : () => {};
@@ -1075,7 +1141,7 @@ function bindSwipe(el, slide, tap, zone = el) {
     if (x0 !== null && moved && Math.abs(lastDx) > 40) { x0 = null; slide(lastDx < 0 ? 1 : -1); swiped = Date.now(); return; }
     x0 = null; reset();
   });
-  el.addEventListener('click', () => { if (Date.now() - swiped > 450) tap(); });
+  el.addEventListener('click', () => { if (Date.now() - swiped > 250) tap(); });
   el.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(); }
     if (e.key === 'ArrowRight') slide(1); if (e.key === 'ArrowLeft') slide(-1);
@@ -1084,8 +1150,8 @@ function bindSwipe(el, slide, tap, zone = el) {
 // le nom du mois sort d'un côté, la nouvelle page s'affiche et le nouveau nom arrive de l'autre côté
 function slideTo(el, dir, hash) {
   const n = el.querySelector('.large');
-  n.style.transform = `translateX(${dir * -60}px)`; n.style.opacity = 0;
-  setTimeout(() => { sessionStorage.setItem('budget-slide', String(dir)); location.hash = hash; }, 170);
+  // la nouvelle page s'affiche tout de suite et son titre arrive en glissant : aucun toucher n'est perdu pendant l'animation
+  sessionStorage.setItem('budget-slide', String(dir)); location.hash = hash;
 }
 function slideIn(el) {
   const dir = Number(sessionStorage.getItem('budget-slide') || 0); sessionStorage.removeItem('budget-slide');
@@ -1124,6 +1190,9 @@ function route() {
   const fn = views[view] || viewHome;
   document.body.dataset.view = views[view] ? view || 'home' : 'home';
   current = { view, update: fn(app, arg) || null };
+  document.body.classList.remove('enter'); void document.body.offsetWidth; document.body.classList.add('enter');
+  clearTimeout(route.ent); route.ent = setTimeout(() => document.body.classList.remove('enter'), 900);
+  requestAnimationFrame(() => { animNums(true); syncPills(); });
   timeHints(app);
   if (!S.keepScroll) window.scrollTo(0, 0);
   S.keepScroll = false;
@@ -1134,7 +1203,7 @@ function route() {
 function onData() {
   if (!S.ready) return;
   if (current.view === null || current.view === 'login' || !$('#app [data-view]')) route();
-  else current.update && current.update();
+  else { current.update && current.update(); requestAnimationFrame(() => animNums(false)); }
   refreshSync();
   clearTimeout(onData.g); onData.g = setTimeout(maybeGuide, 700);   // le guide attend que les données soient arrivées
 }
@@ -1340,7 +1409,7 @@ function drawInfoPage() {
   el.innerHTML = `<div class="card chartcard">
       <div class="ctitle">${esc(MOIS[m - 1])}, jour par jour</div>
       <div class="three"><div><span class="cap">Dépensé</span><b class="neg">${esc(eur0(t.all.dep))}</b></div><div><span class="cap">Gagné</span><b class="pos">${esc(eur0(t.all.gain))}</b></div><div><span class="cap">Cagnotte</span><b>${esc(eur0(cag))}</b></div></div>
-      <div class="chart" id="chart">${days.map((x, i) => `<button type="button" class="cd ${i + 1 > td ? 'f' : ''}" data-d="${i + 1}" aria-label="Le ${i + 1}"><span class="up">${x.gain ? `<i style="height:${bh(x.gain)}%"></i>` : ''}</span><span class="dn">${x.dep ? `<i style="height:${bh(x.dep)}%"></i>` : ''}</span>${!x.gain && !x.dep ? '<em></em>' : ''}</button>`).join('')}</div>
+      <div class="chart" id="chart">${days.map((x, i) => `<button type="button" class="cd ${i + 1 > td ? 'f' : ''}" data-d="${i + 1}" aria-label="Le ${i + 1}" style="--i:${i}"><span class="up">${x.gain ? `<i style="height:${bh(x.gain)}%"></i>` : ''}</span><span class="dn">${x.dep ? `<i style="height:${bh(x.dep)}%"></i>` : ''}</span>${!x.gain && !x.dep ? '<em></em>' : ''}</button>`).join('')}</div>
       <div class="axis"><span>1</span><span>8</span><span>15</span><span>22</span><span>${nd}</span></div>
       <div class="tip" id="tip">Touche un jour pour voir ses montants</div>
     </div>
