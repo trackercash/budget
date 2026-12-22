@@ -52,7 +52,10 @@ const hhmm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 // "4,50" "4.5" "-12" "+1 200,00 €" -> centimes (signe conservé), ou null
 function parseAmount(str) {
   if (str == null) return null;
-  let s = String(str).replace(/[\s\u00a0\u202f€]/g, '').replace('−', '-').replace(',', '.');
+  let s = String(str).replace(/[\s\u00a0\u202f€]/g, '').replace('−', '-');
+  // points des milliers : « 1.250,50 » ou « 1.250 » = mille deux cent cinquante
+  if (s.includes(',') || /^[+-]?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\.(?=\d{3}(\D|$))/g, '');
+  s = s.replace(',', '.');
   if (!/^[+-]?\d+(\.\d{0,2})?$/.test(s)) return null;
   return Math.round(parseFloat(s) * 100);
 }
@@ -965,8 +968,10 @@ function drawInfoPage() {
   const cag = cu.esp + cu.cb + t.all.diff;
   const fin = cu.esp + cu.cb + tAll.all.diff;
   const fut = list.filter(o => o.fut);
-  const resteDep = fut.filter(o => o.v < 0 && !MOVE(o.p)).reduce((x, o) => x - o.v, 0);
-  const nReste = fut.filter(o => o.v < 0 && !MOVE(o.p)).length;
+  // reste à payer : récurrents pas encore passés + dépenses prévues pas encore confirmées
+  const aPayer = list.filter(o => (o.fut || o.pr) && o.v < 0 && !MOVE(o.p));
+  const resteDep = aPayer.reduce((x, o) => x - o.v, 0);
+  const nReste = aPayer.length;
   const pk = prevK(tk), [py, pm] = kParts(pk);
   const pDay = Math.min(td, daysIn(py, pm));
   const debut = S.profile.debut || '2027-01';
@@ -1789,8 +1794,9 @@ async function exportExcel(y) {
         const cm = ws.getCell(r, first + i), cv = ws.getCell(r + 1, first + i);
         cm.border = border; cv.border = border; cv.numFmt = EUR;
         if (!o) continue;
-        cm.value = `${TAG[o.p] || ''} ${o.kind === 'rec' ? '↻ ' : ''}${o.m || ''}${o.pr ? ' (prévu)' : ''}`.trim();
+        cm.value = `${TAG[o.p] || ''} ${o.kind === 'rec' ? '↻ ' : ''}${o.m || ''}${accOn() ? ' · ' + opWhere(o) : ''}${o.pr ? ' (prévu)' : o.fut ? ' (à venir)' : ''}`.trim();
         if (o.pr) { cm.fill = fill('FFFFF2CC'); cv.fill = fill('FFFFF2CC'); }
+        else if (o.fut) { cm.fill = fill(C.grey); cv.fill = fill(C.grey); }
         setMoney(cv, o.v, MOVE(o.p) ? C.ret : undefined);
         cv.alignment = { horizontal: 'right' };
       }
@@ -1813,9 +1819,13 @@ async function exportExcel(y) {
       ['Total des récurrents (déjà compris)', rc.esp, rc.cb, rc.esp + rc.cb],
       ['Retraits (compte → espèces)', t.ret, -t.ret, 0],
       ['Dépôts (espèces → compte)', -t.depot, t.depot, 0],
+      ...(t.vir ? [['Virements entre comptes (total inchangé)', 0, 0, t.vir]] : []),
       ['Différence du mois', t.esp.diff, t.cb.diff, t.all.diff],
       [isStart ? 'Solde de départ' : 'Report des mois précédents', cu.esp, cu.cb, cu.esp + cu.cb],
-      ['Solde fin de mois', fin.esp, fin.cb, fin.esp + fin.cb]
+      ['Solde fin de mois', fin.esp, fin.cb, fin.esp + fin.cb],
+      ...(() => { const pv = list.filter(o => o.pr || o.fut); if (!pv.length) return [];
+        const tp = totalsOf(list, true), tx = totalsOf(pv, true);
+        return [['Prévus et récurrents à venir (pas comptés)', tx.esp.diff, tx.cb.diff, tx.all.diff], ['Solde prévisionnel', cu.esp + tp.esp.diff, cu.cb + tp.cb.diff, cu.esp + cu.cb + tp.all.diff]]; })()
     ];
     rowsSum.forEach((row, i) => {
       row.forEach((val, j) => {
@@ -1823,7 +1833,7 @@ async function exportExcel(y) {
         c.border = border;
         if (i === 0 || j === 0) { c.value = val; c.font = { bold: true }; if (i === 0) c.fill = fill(C.slate); return; }
         if (Array.isArray(val)) setMoney(c, val[0], val[0] ? val[1] : undefined); else setMoney(c, val);
-        if (i === rowsSum.length - 1) { c.font = { ...c.font, bold: true }; c.fill = fill(C.grey); }
+        if (row[0] === 'Solde fin de mois') { c.font = { ...c.font, bold: true }; c.fill = fill(C.grey); }
       });
     });
   }
@@ -2112,7 +2122,7 @@ function viewRecurrents(app) {
     const t = todayK();
     const on = all.filter(([, r]) => !r.fin || r.fin >= t).sort((a, b) => a[1].j - b[1].j);
     const off = all.filter(([, r]) => r.fin && r.fin < t);
-    const thisMonth = on.filter(([, r]) => recActive(r, t));
+    const thisMonth = on.filter(([id, r]) => recActive(r, t) && !((S.months[t] || {}).skip || {})[id]);   // « retiré ce mois-ci » ne compte pas
     const dep = thisMonth.filter(([, r]) => r.v < 0).reduce((x, [, r]) => x - r.v, 0);
     const gain = thisMonth.filter(([, r]) => r.v > 0).reduce((x, [, r]) => x + r.v, 0);
     const line = ([id, r], ended) => {

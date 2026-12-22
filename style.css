@@ -492,9 +492,11 @@ body[data-view="login"] #toast{bottom:calc(var(--safe-b) + 18px)}
 #guide .skip{color:var(--ink2);font-size:15px}
 #guide .next{background:var(--blue);color:#fff;border-radius:12px;padding:9px 18px;font-size:15px;font-weight:600;margin-left:auto}
 
-/* iPhone, appli installée : le haut de l'écran passe sous la barre d'état (heure, batterie en blanc).
-   Hors accueil en thème clair, une fine bande de la couleur d'accueil garde l'heure lisible. */
-html:not(.dark) body:not([data-view="home"]):not([data-view="login"])::before{content:"";position:fixed;top:0;left:0;right:0;height:var(--safe-t);background:var(--amb);z-index:45;pointer-events:none}
+/* iPhone, appli installée (iOS 26 et plus) : la barre d'état (heure, batterie) prend la couleur de la bande fixe tout en haut,
+   au lieu d'un flou noir. Couleur d'accueil sur l'accueil, couleur du fond ailleurs. */
+#topfill{position:fixed;top:0;left:0;right:0;height:16px;background-color:var(--bg);z-index:25;pointer-events:none}
+body[data-view="home"] #topfill{background-color:var(--amb)}
+html,body{overscroll-behavior-y:none}
 
 /* ---------- ordinateur : menu à gauche, pages en largeur ---------- */
 @media (min-width:900px){
@@ -530,7 +532,7 @@ html:not(.dark) body:not([data-view="home"]):not([data-view="login"])::before{co
   .rcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
   .rcols>section>.secth:first-child{margin:4px 16px 8px;font-size:15px;font-weight:600;color:var(--ink)}
   .scr{max-width:720px;margin:0 auto;padding-bottom:60px}
-  html:not(.dark) body:not([data-view="home"]):not([data-view="login"])::before{display:none}
+  #topfill{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{#tabs,#mbar,#fade,.stick .acts{display:none}}
