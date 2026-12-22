@@ -56,7 +56,7 @@ function parseAmount(str) {
   // points des milliers : « 1.250,50 » ou « 1.250 » = mille deux cent cinquante
   if (s.includes(',') || /^[+-]?\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\.(?=\d{3}(\D|$))/g, '');
   s = s.replace(',', '.');
-  if (!/^[+-]?\d+(\.\d{0,2})?$/.test(s)) return null;
+  if (!/^[+-]?(\d+(\.\d{0,2})?|\.\d{1,2})$/.test(s)) return null;   // « ,50 » ou « .50 » = 50 centimes
   return Math.round(parseFloat(s) * 100);
 }
 // "Boulangerie 4,50" -> { motif:'Boulangerie', cents:450, sign:null }
@@ -581,15 +581,30 @@ function segHtml(name, options, value, extra = '') {
 }
 function bindSeg(root, name, onChange) {
   const seg = $(`[data-seg="${name}"]`, root);
+  const show = seg.classList.contains('accs') ? glide(seg) : () => {};
   seg.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     $$('button', seg).forEach(x => x.classList.toggle('on', x === b));
-    onChange && onChange(b.dataset.v);
+    show(); onChange && onChange(b.dataset.v);
   });
   return {
     get: () => $('button.on', seg)?.dataset.v,
-    set: v => $$('button', seg).forEach(x => x.classList.toggle('on', x.dataset.v === String(v)))
+    set: v => { $$('button', seg).forEach(x => x.classList.toggle('on', x.dataset.v === String(v))); show(); }
   };
+}
+// liste de comptes sur une seule ligne qu'on glisse : fondu au bord s'il y a une suite, compte choisi toujours visible
+function glide(seg) {
+  const edges = () => { const max = seg.scrollWidth - seg.clientWidth; seg.classList.toggle('fl', seg.scrollLeft > 2); seg.classList.toggle('fr', seg.scrollLeft < max - 2); };
+  const show = () => {
+    const b = $('button.on', seg);
+    if (b && seg.clientWidth) { const r = b.getBoundingClientRect(), w = seg.getBoundingClientRect();
+      if (r.left < w.left + 4) seg.scrollLeft -= w.left + 28 - r.left; else if (r.right > w.right - 4) seg.scrollLeft += r.right - (w.right - 28); }
+    edges();
+  };
+  seg.addEventListener('scroll', edges, { passive: true });
+  if (window.ResizeObserver) new ResizeObserver(show).observe(seg);
+  requestAnimationFrame(show);
+  return show;
 }
 function monthOptions(selected, from, to) {
   let html = '';
@@ -601,30 +616,45 @@ function monthOptions(selected, from, to) {
 function mpHtml(id, value, min = '', max = '') {
   return `<div class="mp" data-min="${esc(min)}" data-max="${esc(max)}"><input type="hidden" id="${id}" value="${esc(value)}">
     <button type="button" class="mp-btn"><span>${esc(kLabel(value))}</span><i>▾</i></button>
-    <div class="mp-panel" hidden></div></div>`;
+    </div>`;
 }
-function mpDraw(mp, year) {
-  const val = $('input', mp).value, min = mp.dataset.min, max = mp.dataset.max;
-  mp.dataset.year = year;
-  $('.mp-panel', mp).innerHTML = `<div class="mp-head"><button type="button" class="mp-y" data-d="-1" aria-label="Année précédente">‹</button><b>${year}</b><button type="button" class="mp-y" data-d="1" aria-label="Année suivante">›</button></div>
-    <div class="mp-grid">${MOIS_C.map((n, i) => { const k = mkey(year, i + 1); const off = (min && k < min) || (max && k > max);
-      return `<button type="button" class="mp-m ${k === val ? 'on' : ''} ${k === todayK() ? 'now' : ''}" data-k="${k}" ${off ? 'disabled' : ''}>${n.replace('.', '')}</button>`; }).join('')}</div>`;
-}
-document.addEventListener('click', e => {
-  const mp = e.target.closest('.mp');
-  $$('.mp-panel:not([hidden])').forEach(pn => { if (!mp || !mp.contains(pn)) pn.hidden = true; });
-  if (!mp) return;
-  if (e.target.closest('.mp-btn')) {
-    const pn = $('.mp-panel', mp); pn.hidden = !pn.hidden;
-    if (!pn.hidden) mpDraw(mp, Number($('input', mp).value.slice(0, 4)));
-  } else if (e.target.closest('.mp-y')) {
-    mpDraw(mp, Number(mp.dataset.year) + Number(e.target.closest('.mp-y').dataset.d));
-  } else if (e.target.closest('.mp-m')) {
-    const k = e.target.closest('.mp-m').dataset.k, inp = $('input', mp);
-    inp.value = k; $('.mp-btn span', mp).textContent = kLabel(k); $('.mp-panel', mp).hidden = true;
+// toucher le bouton ouvre la roulette mois + année (comme le titre du tableau), dans sa propre couche :
+// elle s'affiche par-dessus tout, même dans une fenêtre, et n'est jamais coupée.
+function mpOpen(mp) {
+  const inp = $('input', mp), min = mp.dataset.min || '', max = mp.dataset.max || '';
+  const [y0, m0] = kParts(inp.value || todayK());
+  const lo = Math.min(y0, Number(todayK().slice(0, 4)), Number((S.profile.debut || todayK()).slice(0, 4))) - 3;
+  const ys = []; for (let yy = lo; yy <= Math.max(y0, Number(todayK().slice(0, 4))) + 4; yy++) ys.push(yy);
+  const ov = document.createElement('div'); ov.id = 'mpov';
+  ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true"><div class="grab"></div>
+    <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>Choisir un mois</h2><button type="button" class="rt" data-ok>OK</button></div>
+    <div class="wheels"><div class="wheel m">${MOIS.map((n, i) => `<div data-i="${i + 1}">${n}</div>`).join('')}</div><div class="wheel y">${ys.map(v => `<div data-i="${v}">${v}</div>`).join('')}</div></div>
+    <p class="mp-note" hidden></p></div>`;
+  document.body.append(ov);
+  const wm = $('.wheel.m', ov), wy = $('.wheel.y', ov), note = $('.mp-note', ov), ok = $('[data-ok]', ov);
+  const idx = w => Math.max(0, Math.min(w.children.length - 1, Math.round(w.scrollTop / 44)));
+  const cur = () => mkey(Number(wy.children[idx(wy)].dataset.i), Number(wm.children[idx(wm)].dataset.i));
+  const paint = () => {
+    [wm, wy].forEach(w => { const i = idx(w); [...w.children].forEach((c, j) => c.classList.toggle('on', j === i)); });
+    const k = cur(), off = (min && k < min) || (max && k > max);
+    note.hidden = !off; note.textContent = off ? (min && k < min ? `Au plus tôt : ${kLabel(min)}` : `Au plus tard : ${kLabel(max)}`) : '';
+    ok.disabled = !!off;
+  };
+  requestAnimationFrame(() => { wm.scrollTop = (m0 - 1) * 44; wy.scrollTop = ys.indexOf(y0) * 44; paint(); });
+  [wm, wy].forEach(w => {
+    w.addEventListener('scroll', paint, { passive: true });
+    w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) w.scrollTo({ top: [...w.children].indexOf(d) * 44, behavior: 'smooth' }); });
+  });
+  const close = () => ov.remove();
+  $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
+  ok.addEventListener('click', () => {
+    const k = cur(); if (ok.disabled) return;
+    close(); inp.value = k; $('.mp-btn span', mp).textContent = kLabel(k);
     inp.dispatchEvent(new Event('change', { bubbles: true }));
-  }
-});
+  });
+}
+document.addEventListener('click', e => { const bt = e.target.closest('.mp .mp-btn'); if (bt) mpOpen(bt.closest('.mp')); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#mpov')) { e.stopImmediatePropagation(); $('#mpov').remove(); } }, true);
 
 function monthRange() {
   const t = todayK(); const [y] = kParts(t);
@@ -789,12 +819,12 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [view, arg] = h.split('/');
   const app = $('#app');
-  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch };
+  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch, depart: viewDepart };
   const fn = views[view] || viewHome;
   document.body.dataset.view = views[view] ? view || 'home' : 'home';
   current = { view, update: fn(app, arg) || null };
   window.scrollTo(0, 0);
-  renderTabs(views[view] ? view : '');
+  renderTabs(view === 'depart' ? 'reglages' : views[view] ? view : '');
   refreshSync(); refreshHist();
   setTimeout(maybeGuide, 600);
 }
@@ -803,7 +833,9 @@ function onData() {
   if (current.view === null || current.view === 'login' || !$('#app [data-view]')) route();
   else current.update && current.update();
   refreshSync();
+  clearTimeout(onData.g); onData.g = setTimeout(maybeGuide, 700);   // le guide attend que les données soient arrivées
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(maybeGuide, 700); });
 window.addEventListener('hashchange', route);
 window.addEventListener('online', () => { S.online = true; onData(); });
 window.addEventListener('offline', () => { S.online = false; onData(); });
@@ -1295,7 +1327,7 @@ function viewTable(app, arg) {
     const depCell = v => `<td class="${v ? 'neg' : ''}">${esc(money(v))}</td>`;
     const gainCell = v => `<td class="${v ? 'pos' : ''}">${esc(money(v))}</td>`;
     const cumulRow = isStart && ON
-      ? `<tr><th>Solde de départ<div class="note">Somme des soldes de départ de tes comptes (Réglages › Mes comptes).</div></th>${cell(cu.esp)}${cell(cu.cb)}${cell(cu.esp + cu.cb)}</tr>`
+      ? `<tr><th>Solde de départ<div class="note">À changer dans Réglages › Point de départ.</div></th>${cell(cu.esp)}${cell(cu.cb)}${cell(cu.esp + cu.cb)}</tr>`
       : isStart
       ? `<tr><th>Solde de départ<div class="note">L'argent que tu avais au début. À remplir une seule fois.</div></th>
           <td><span class="pmw"><input inputmode="decimal" id="sEsp" value="${(S.profile.soldeEsp || 0) / 100}" aria-label="Solde de départ espèces"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></td>
@@ -1442,15 +1474,16 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
   const SENS = fromRec ? [[-1, 'Dépense'], [1, 'Gain']] : [[-1, 'Dépense'], [1, 'Gain'], ['ret', 'Retrait'], ['depot', 'Dépôt']].concat(ON ? [['vir', 'Virement']] : []);
   openSheet(`<h2>${isNew ? (fromRec ? 'Modifier pour ce mois-ci seulement' : 'Ajouter') : 'Modifier'}</h2>
     <div class="form">
-      <div class="mm"><input id="fM" type="text" value="${esc(o.m)}" placeholder="Motif" aria-label="Motif"><input id="fV" type="text" inputmode="decimal" value="${o.v ? esc((Math.abs(o.v) / 100).toFixed(2).replace('.', ',')) : ''}" placeholder="Montant €" aria-label="Montant"></div>
+      <div class="mm"><input id="fV" type="text" inputmode="decimal" value="${o.v ? esc((Math.abs(o.v) / 100).toFixed(2).replace('.', ',')) : ''}" placeholder="0,00 €" aria-label="Montant"><input id="fM" type="text" value="${esc(o.m)}" placeholder="Motif (courses, loyer…)" aria-label="Motif"></div>
       ${segHtml('fs', SENS, MOVE(o.p) ? o.p : o.v > 0 ? 1 : -1, fromRec ? 'sens' : ON ? 'sens five' : 'sens four')}
       ${ON ? payHtml('fp', MOVE(o.p) ? null : (id || fromRec) ? o.p : null, MOVE(o.p) ? null : o.a) : segHtml('fp', [['cb', 'Carte'], ['esp', 'Espèces']], MOVE(o.p) ? (localStorage.getItem('budget-mode') || 'cb') : o.p)}
       ${ON && !fromRec ? moveHtml('f') : ''}
       ${segHtml('fq', [['now', "Aujourd'hui"], ['other', 'Autre date']], wasToday ? 'now' : 'other', 'pills')}
       <div class="other" id="fOther" ${wasToday ? 'hidden' : ''}>
-        <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span><input type="date" id="fD" aria-label="Date" value="${dateVal}"></div>
+        <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span></div>
+        <div class="drow dt"><input type="date" id="fD" aria-label="Date" value="${dateVal}"><input type="time" id="fT" aria-label="Heure" value="${esc(o.t || '')}"></div>
       </div>
-      <div class="flags"><input type="time" id="fT" aria-label="Heure" value="${esc(o.t || '')}" ${wasToday ? 'hidden' : ''}>
+      <div class="flags">
         ${fromRec ? '' : `<label class="chip pv" title="Prévu : pas encore arrivé, ne compte pas dans les totaux"><input type="checkbox" id="fPr" ${o.pr ? 'checked' : ''}>${ICON.clock}Prévu</label>`}
         <label class="chip" title="Épingler sur l'accueil"><input type="checkbox" id="fS" ${o.s ? 'checked' : ''}>${ICON.star}Épingler</label></div>
       <div class="err" id="fErr"></div>
@@ -1470,7 +1503,7 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
     showKind(fs.get());
     // date : « Aujourd'hui » ou « Autre date », comme sur l'accueil
     const fq = bindSeg(p, 'fq', v => {
-      $('#fOther', p).hidden = v !== 'other'; $('#fT', p).hidden = v !== 'other';
+      $('#fOther', p).hidden = v !== 'other';
       if (v === 'other' && (!$('#fD', p).value || $('#fD', p).value === isoDate(now()))) { const d2 = now(); d2.setDate(d2.getDate() - 1); $('#fD', p).value = isoDate(d2); if (!$('#fT', p).value) $('#fT', p).value = hhmm(now()); }
     });
     $$('#fOther [data-back]', p).forEach(b => b.addEventListener('click', () => {
@@ -2026,7 +2059,7 @@ function parseQuery(q) {
     c.month = mi; if (d && +d >= 1 && +d <= 31) c.day = +d; if (y) c.year = +y; return ' ';
   });
   for (const tok of s.trim().split(' ').filter(Boolean)) {
-    if (c.amount == null && /^[+-]?\d+(?:[.,]\d{1,2})?$/.test(tok)) {
+    if (c.amount == null && /^[+-]?(?:\d+(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(tok)) {
       c.dec = /[.,]/.test(tok); c.amount = Math.round(Math.abs(parseFloat(tok.replace(',', '.'))) * 100);
       c.numTok = tok.replace(/^[+-]/, '');
     } else c.text.push(tok.replace(/^[+-]/, ''));
@@ -2190,7 +2223,7 @@ function viewSearch(app) {
       <div class="sfield">${ICON.search}<input id="sq" type="search" placeholder="Motif, montant ou date" enterkeyhint="search" autocomplete="off" aria-label="Rechercher"><button type="button" class="clear" id="sqx" hidden aria-label="Effacer">${ICON.x}</button></div>
       ${segHtml('scope', [['cur', 'Ce mois'], ['month', 'Un mois'], ['year', 'Une année'], ['all', 'Tout']], st.scope, 'scope')}
       <div id="sMonth" class="sopt" hidden>${mpHtml('sK', st.k)}</div>
-      <div id="sYear" class="yearnav sopt" hidden><button type="button" id="yPrev" aria-label="Année précédente">‹</button><span class="y" id="yLbl">${st.y}</span><button type="button" id="yNext" aria-label="Année suivante">›</button></div>
+      <div id="sYear" class="sopt" hidden><button type="button" class="mp-btn" id="yBtn" aria-label="Choisir l'année"><span id="yLbl">${st.y}</span><i>▾</i></button></div>
       <p class="hint">Ex : « airbnb », « 45 » ou « 45,50 », « 15/07 » ou « 15 juillet ». Tu peux combiner : « courses juillet ».</p>
       <div id="sRes" class="sres"></div>
     </div></div>`;
@@ -2198,8 +2231,7 @@ function viewSearch(app) {
   bindSeg(app, 'scope', v => { st.scope = v; sessionStorage.setItem('budget-sscope', v); ui(); draw(); });
   const ui = () => { $('#sMonth').hidden = st.scope !== 'month'; $('#sYear').hidden = st.scope !== 'year'; $('#yLbl').textContent = st.y; };
   $('#sK').addEventListener('change', e => { st.k = e.target.value; draw(); });
-  $('#yPrev').addEventListener('click', () => { st.y--; ui(); draw(); });
-  $('#yNext').addEventListener('click', () => { st.y++; ui(); draw(); });
+  $('#yBtn').addEventListener('click', () => wheelSheet(mkey(st.y, 1), true, k => { st.y = Number(k.slice(0, 4)); ui(); draw(); }));
   let tm;
   q.addEventListener('input', () => { $('#sqx').hidden = !q.value; clearTimeout(tm); tm = setTimeout(draw, 120); });
   q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); q.blur(); } });
@@ -2248,9 +2280,9 @@ applyTheme();
 /* =========================================================
    Réglages (listes groupées, comme les réglages de l'iPhone)
    ========================================================= */
+const ico = (bg, i) => `<span class="sqi" style="background:${bg}">${ICON[i]}</span>`;
 function viewSettings(app, arg) {
   const shareUrl = location.href.split('#')[0];
-  const ico = (bg, i) => `<span class="sqi" style="background:${bg}">${ICON[i]}</span>`;
   const who = S.mode === 'local' ? { n: window.BUDGET_DEMO ? "Version d'essai" : 'Mode essai', s: 'Sans compte · tout reste sur cet appareil', i: '?' }
     : { n: S.user?.displayName || S.user?.email || 'Mon compte', s: `${S.user?.providerData?.some(p => p.providerId === 'google.com') ? 'Connecté avec Google' : 'Connecté par e-mail'}${S.user?.displayName && S.user?.email ? ' · ' + S.user.email : ''}`, i: (S.user?.displayName || S.user?.email || '?').trim().charAt(0).toUpperCase() };
   const yNow = Number(todayK().slice(0, 4));
@@ -2272,7 +2304,6 @@ function viewSettings(app, arg) {
     </div>
     <p class="hint">Compte courant, livrets, espèces : chaque opération est notée sur un compte, et l'accueil gagne une page avec le solde de chacun.</p>
     <div class="list">
-      <div class="row">${ico('#FF9500', 'cal')}<span class="in"><span class="tx"><b>Point de départ</b><span>Premier mois suivi</span></span>${mpHtml('sDebut', S.profile.debut || '2027-01')}</span></div>
       <div id="spDep">${spDepHtml()}</div>
       <a class="row" href="#/recurrents">${ico('#FF2D55', 'repeat')}<span class="in"><span class="tx"><b>Récurrents</b><span>Loyer, abonnements, salaire</span></span><span class="chev">${ICON.chevR}</span></span></a>
     </div>
@@ -2308,12 +2339,7 @@ function viewSettings(app, arg) {
     $$('#swatches .sw').forEach(x => x.classList.toggle('on', x === b));
     $('#ambName').textContent = ambOf()[1];
   });
-  $('#sDebut').addEventListener('change', e => store.mergeProfile({ debut: e.target.value }));
-  const bindNum = (id, field) => $('#' + id).addEventListener('change', e => {
-    const v = parseAmount(e.target.value || '0'); if (v == null) return toast('Montant non reconnu.');
-    store.mergeProfile({ [field]: v }); toast('Enregistré.');
-  });
-  const bindDep = () => { if ($('#sE')) { bindNum('sE', 'soldeEsp'); bindNum('sC', 'soldeCpt'); } };
+  const bindDep = () => $('#depEdit')?.addEventListener('click', () => { location.hash = '#/depart'; });
   bindDep();
   $('#accToggle').addEventListener('click', () => {
     const v = !accOn(); setAccOn(v);
@@ -2336,18 +2362,68 @@ function viewSettings(app, arg) {
     }));
     $$('#accMgr [data-edit]').forEach(b => b.addEventListener('click', () => accEditSheet(b.dataset.edit)));
     $('#accAdd')?.addEventListener('click', () => accEditSheet(null));
-    const dep = $('#spDep'); const html = spDepHtml();
-    if (accOn() || dep.dataset.on !== String(accOn())) { dep.innerHTML = html; dep.dataset.on = String(accOn()); bindDep(); }
+    $('#spDep').innerHTML = spDepHtml(); bindDep();
   }
-  $('#spDep').dataset.on = String(accOn());
   drawAcc();
   if (arg === 'comptes') setTimeout(() => $('#accCard')?.scrollIntoView({ block: 'start' }), 30);
-  return () => { if (!document.activeElement?.closest?.('#spDep')) drawAcc(); };
+  return () => drawAcc();
 }
 function spDepHtml() {
-  if (accOn()) return `<div class="row"><span class="sqi ghost"></span><span class="in"><span class="tx"><b>Argent au départ</b><span class="wrap">Espèces ${esc(money(S.profile.soldeEsp))} · banque ${esc(money(S.profile.soldeCpt))} : la somme des soldes de départ de tes comptes.</span></span></span></div>`;
-  return `<div class="row"><span class="sqi ghost"></span><span class="in"><span class="tx"><b>Espèces au départ</b></span><span class="pmw"><input id="sE" inputmode="decimal" value="${(S.profile.soldeEsp || 0) / 100}" aria-label="Argent en espèces au départ"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></span></div>
-    <div class="row"><span class="sqi ghost"></span><span class="in"><span class="tx"><b>Compte au départ</b></span><span class="pmw"><input id="sC" inputmode="decimal" value="${(S.profile.soldeCpt || 0) / 100}" aria-label="Argent sur le compte au départ"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></span></div>`;
+  const tot = (S.profile.soldeEsp || 0) + (S.profile.soldeCpt || 0);
+  return `<button type="button" class="row" id="depEdit">${ico('#FF9500', 'cal')}<span class="in"><span class="tx"><b>Point de départ</b><span>${esc(kLabel(S.profile.debut || '2027-01'))} · ${esc(money(tot))}</span></span><span class="chev">${ICON.chevR}</span></span></button>`;
+}
+// page « Point de départ » (ouverte depuis les Réglages) : le mois où l'on commence, et l'argent qu'on avait à ce moment-là.
+// Pareil avec ou sans « Mes comptes ». Chaque changement est enregistré tout de suite : quitter la page ne perd rien.
+function viewDepart(app) {
+  const ON = accOn();
+  const lines = () => ON ? accList().map(a => ({ id: a.id, n: a.n, sub: a.e ? 'Espèces' : 'Banque', dot: accDot(a.id), v: a.v || 0 }))
+    : [{ id: 'cb', n: 'Compte', sub: 'Carte, virements', dot: '', v: S.profile.soldeCpt || 0 }, { id: 'esp', n: 'Espèces', sub: 'Argent liquide', dot: '', v: S.profile.soldeEsp || 0 }];
+  const cents = v => esc((v / 100).toFixed(2).replace('.', ','));
+  let leave = null;
+  const draw = () => {
+    const k = S.profile.debut || '2027-01';
+    app.innerHTML = `<div data-view="depart" class="scr settings depart">
+      <header class="top big"><div class="tt"><a href="#/reglages" class="back">${ICON.chevR}<span>Réglages</span></a><h1 class="large">Point de départ</h1></div><div class="acts"><span class="syncslot"></span></div></header>
+      ${banner()}
+      <div class="secth">Tu commences quel mois ?</div>
+      <div class="list"><div class="row">${ico('#FF9500', 'cal')}<span class="in"><span class="tx"><b>Début</b></span>${mpHtml('dK', k)}</span></div></div>
+      <p class="hint">Les mois d'avant ne comptent pas dans tes totaux.</p>
+      <div class="secth" id="dQ">Combien avais-tu au début de ${esc(kLabel(k).toLowerCase())} ?</div>
+      <div class="list">${lines().map(x => `<div class="row"><span class="sqi ghost">${x.dot}</span><span class="in"><span class="tx"><b>${esc(x.n)}</b><span>${esc(x.sub)}</span></span><span class="pmw"><input inputmode="decimal" data-dep="${esc(x.id)}" value="${cents(x.v)}" aria-label="${esc(x.n)} au départ"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></span></div>`).join('')}
+        <div class="row tot"><span class="sqi ghost"></span><span class="in"><span class="tx"><b>Total</b></span><b class="val" id="dTot"></b></span></div></div>
+      <p class="hint" id="dErr">Le bouton ± met un montant en négatif. Tout est enregistré dès que tu changes un montant.</p>
+    </div>`;
+    const root = $('.depart', app);
+    const read = () => { const out = {}; for (const i of $$('[data-dep]', root)) { const v = i.value.trim() === '' ? 0 : parseAmount(i.value); if (v == null) return { bad: i }; out[i.dataset.dep] = v; } return { out }; };
+    const total = () => { const r = read(); $('#dTot', root).textContent = r.out ? money(Object.values(r.out).reduce((x, v) => x + v, 0)) : '…'; };
+    let t = null;
+    const save = (quiet) => {
+      clearTimeout(t); const r = read();
+      const er = $('#dErr', root);
+      if (r.bad) { er.textContent = "Ce montant n'est pas lisible, ex : 1 250,50. Il n'est pas enregistré."; er.classList.add('bad'); return; }
+      er.classList.remove('bad');
+      const cur = Object.fromEntries(lines().map(x => [x.id, x.v]));
+      if (Object.keys(r.out).every(id => r.out[id] === cur[id])) return;
+      if (ON) saveComptes(Object.fromEntries(Object.entries(r.out).map(([id, v]) => [id, { v }])));
+      else store.mergeProfile({ soldeCpt: r.out.cb, soldeEsp: r.out.esp });
+      if (!quiet) toast('Enregistré.');
+    };
+    root.addEventListener('input', () => { total(); clearTimeout(t); t = setTimeout(() => save(true), 900); });
+    root.addEventListener('change', e => { if (e.target.matches('[data-dep]')) save(); });
+    root.addEventListener('click', e => { if (e.target.closest('.pm')) setTimeout(() => { total(); save(); }, 0); });
+    $('#dK', root).addEventListener('change', e => { save(true); store.mergeProfile({ debut: e.target.value }); toast('Enregistré.'); });
+    // en quittant la page (lien, onglet, retour) : on garde ce qui a été tapé
+    if (leave) window.removeEventListener('hashchange', leave);
+    leave = () => { window.removeEventListener('hashchange', leave); leave = null; clearTimeout(t); save(true); };
+    window.addEventListener('hashchange', leave);
+    // geste de retour : glisser depuis le bord gauche
+    let x0 = null, y0 = 0;
+    root.addEventListener('touchstart', e => { const x = e.touches[0].clientX; x0 = x < 28 ? x : null; y0 = e.touches[0].clientY; }, { passive: true });
+    root.addEventListener('touchend', e => { if (x0 == null) return; const c = e.changedTouches[0]; if (c.clientX - x0 > 80 && Math.abs(c.clientY - y0) < 60) location.hash = '#/reglages'; x0 = null; }, { passive: true });
+    total();
+  };
+  draw();
+  return () => { if (!document.activeElement?.closest?.('.depart')) draw(); };
 }
 function accMgrHtml() {
   if (!accOn()) return accList().length ? `<div class="row"><span class="sqi ghost"></span><span class="in"><span class="tx"><span class="wrap">Tes ${accList().length} comptes restent enregistrés : réactive l'option pour les retrouver.</span></span></span></div>` : '';
@@ -2373,7 +2449,7 @@ const GUIDE = [
 ];
 const guideKey = () => `budget-guide:${S.user?.uid || 'local'}`;
 function maybeGuide() {
-  if ($('#guide') || !S.ready) return;
+  if ($('#guide') || !S.ready || !$('#sheet').hidden || !$('#app [data-view]') || document.body.dataset.view === 'login') return;
   const seen = Number(localStorage.getItem(guideKey()) || 0);
   if (seen >= GUIDE_VERSION) return;
   const isNew = !Object.values(S.months).some(mo => Object.keys(mo.ops || {}).length) && !Object.keys(S.profile.recurrents || {}).length;
