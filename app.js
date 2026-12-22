@@ -545,16 +545,21 @@ document.addEventListener('click', () => setTimeout(() => $$('.tph').forEach(w =
 // roulette des heures, comme l'alarme de l'iPhone : heures à gauche du « : », minutes à droite, qui tournent en boucle
 function timeOpen(inp) {
   if ($('#tpov')) return;
+  const day = inp.classList.contains('din');   // jour du mois (1 à 31) au lieu de l'heure
   const v = /^\d\d:\d\d$/.test(inp.value) ? inp.value : hhmm(now());
   const [h0, m0] = v.split(':').map(Number), R = 5, IH = 44;
-  const col = (n, cls, lbl) => `<div class="wheel ${cls}" data-n="${n}" tabindex="0" role="listbox" aria-label="${lbl}">${Array.from({ length: n * R }, (_, i) => `<div data-i="${i % n}">${pad(i % n)}</div>`).join('')}</div>`;
+  const d0 = Math.min(31, Math.max(1, parseInt(inp.value, 10) || 1));
+  const off = day ? 1 : 0;
+  const col = (n, cls, lbl) => `<div class="wheel ${cls}" data-n="${n}" tabindex="0" role="listbox" aria-label="${lbl}">${Array.from({ length: n * R }, (_, i) => `<div data-i="${i % n + off}">${day ? i % n + 1 : pad(i % n)}</div>`).join('')}</div>`;
   const ov = document.createElement('div'); ov.id = 'tpov';
   ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true" aria-label="Choisir l'heure"><div class="grab"></div>
-    <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>Heure</h2><button type="button" class="rt" data-ok>OK</button></div>
-    <div class="wheels tws">${col(24, 'h', 'Heures')}<div class="tsep">:</div>${col(60, 'mi', 'Minutes')}</div>
-    <button type="button" class="tnone" data-none>Sans heure</button></div>`;
+    <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>${day ? 'Jour du mois' : 'Heure'}</h2><button type="button" class="rt" data-ok>OK</button></div>
+    ${day ? `<div class="wheels tws dws">${col(31, 'h', 'Jour du mois')}</div><p class="dhint">Touche le chiffre du milieu pour le taper.</p>`
+      : `<div class="wheels tws">${col(24, 'h', 'Heures')}<div class="tsep">:</div>${col(60, 'mi', 'Minutes')}</div>
+    <button type="button" class="tnone" data-none>Sans heure</button>`}</div>`;
   document.body.append(ov); document.body.classList.add('dim');
   const wh = $('.wheel.h', ov), wmi = $('.wheel.mi', ov);
+  const ws = day ? [wh] : [wh, wmi];
   const idx = w => Math.round(w.scrollTop / IH);
   const val = w => Number(w.children[Math.max(0, Math.min(w.children.length - 1, idx(w)))].dataset.i);
   const touched = new WeakMap();
@@ -566,12 +571,21 @@ function timeOpen(inp) {
     touched.set(w, now2);
   };
   const recenter = w => { const n = Number(w.dataset.n), b = Math.floor(idx(w) / n); if (b !== 2) { w.scrollTop += (2 - b) * n * IH; paint(w); } };
-  const setTo = (w, n) => { w.scrollTop = (2 * Number(w.dataset.n) + n) * IH; paint(w); };
-  requestAnimationFrame(() => { setTo(wh, h0); setTo(wmi, m0); wh.focus({ preventScroll: true }); });
-  [wh, wmi].forEach(w => {
+  const setTo = (w, n) => { w.scrollTop = (2 * Number(w.dataset.n) + n - off) * IH; paint(w); };
+  requestAnimationFrame(() => { if (day) setTo(wh, d0); else { setTo(wh, h0); setTo(wmi, m0); } wh.focus({ preventScroll: true }); });
+  let dIn = null;   // jour tapé au clavier numérique
+  const typeDay = () => {
+    const cur = val(wh), box = $('.wheels', ov);
+    box.outerHTML = `<div class="dtype"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="${cur}" aria-label="Jour du mois"></div>`;
+    $('.dhint', ov).textContent = 'Tape un jour de 1 à 31.';
+    dIn = $('.dtype input', ov); dIn.focus(); dIn.select();
+    dIn.addEventListener('input', () => { dIn.value = dIn.value.replace(/\D/g, '').slice(0, 2); });
+    dIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('[data-ok]', ov).click(); } });
+  };
+  ws.forEach(w => {
     let t = null;
     w.addEventListener('scroll', () => { paint(w); clearTimeout(t); t = setTimeout(() => recenter(w), 140); }, { passive: true });
-    w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) w.scrollTo({ top: [...w.children].indexOf(d) * IH, behavior: 'smooth' }); });
+    w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (!d) return; if (day && d.classList.contains('on')) return typeDay(); w.scrollTo({ top: [...w.children].indexOf(d) * IH, behavior: 'smooth' }); });
     w.addEventListener('keydown', e => {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); w.scrollTo({ top: (idx(w) + (e.key === 'ArrowDown' ? 1 : -1)) * IH, behavior: 'smooth' }); }
     });
@@ -582,15 +596,24 @@ function timeOpen(inp) {
   ov.addEventListener('keydown', e => {
     if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
     if (e.key === 'Enter') { e.preventDefault(); $('[data-ok]', ov).click(); return; }
+    if (dIn) return;
+    if (day && /^\d$/.test(e.key)) { typed = (typed + e.key).slice(-2); const dd = Number(typed); if (dd >= 1 && dd <= 31) setTo(wh, dd); else if (Number(e.key) >= 1) { typed = e.key; setTo(wh, Number(e.key)); } return; }
     if (/^\d$/.test(e.key)) { typed = (typed + e.key).slice(-4); if (typed.length >= 3) { const hh = Number(typed.slice(0, typed.length - 2)), mm = Number(typed.slice(-2)); if (hh < 24 && mm < 60) { setTo(wh, hh); setTo(wmi, mm); } } }
   });
   $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
-  $('[data-ok]', ov).addEventListener('click', () => { const hh = val(wh), mm = val(wmi); close(); put(`${pad(hh)}:${pad(mm)}`); });
-  $('[data-none]', ov).addEventListener('click', () => { close(); put(''); });
+  $('[data-ok]', ov).addEventListener('click', () => {
+    if (day) {
+      const dd = dIn ? parseInt(dIn.value, 10) : val(wh);
+      if (!(dd >= 1 && dd <= 31)) { $('.dhint', ov).textContent = 'Choisis un jour entre 1 et 31.'; $('.dhint', ov).classList.add('bad'); return; }
+      close(); put(String(dd)); return;
+    }
+    const hh = val(wh), mm = val(wmi); close(); put(`${pad(hh)}:${pad(mm)}`);
+  });
+  $('[data-none]', ov)?.addEventListener('click', () => { close(); put(''); });
   dragToClose($('.panel', ov), $('.backdrop', ov), null, close, ov);
 }
-document.addEventListener('click', e => { const i = e.target.closest('input.tin'); if (i) timeOpen(i); });
-document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('input.tin')) { e.preventDefault(); timeOpen(e.target); } });
+document.addEventListener('click', e => { const i = e.target.closest('input.tin,input.din'); if (i) timeOpen(i); });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('input.tin,input.din')) { e.preventDefault(); timeOpen(e.target); } });
 // quelque chose a-t-il été tapé ou changé dans la fenêtre ?
 function sheetDirty(pn) {
   return [...pn.querySelectorAll('input,textarea,select')].some(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked
@@ -604,7 +627,8 @@ function dragToClose(pn, bd, dirty, close, host) {
   pn.addEventListener('touchstart', e => {
     const t = e.target, top = pn.getBoundingClientRect().top, ty = e.touches[0].clientY;
     const onBar = ty - top < 64 && !t.closest('button,a,input,select,textarea');
-    const anywhere = pn.scrollTop <= 0 && !t.closest('input,textarea,select,.wheel,.wheels,.seg.accs,.cells,.mp-btn,[contenteditable]');
+    const sb = pn.querySelector('.sbody'), atTop = sb ? sb.scrollTop <= 0 || !sb.contains(t) : pn.scrollTop <= 0;
+    const anywhere = atTop && !typing() && !t.closest('input,textarea,select,.wheel,.wheels,.seg.accs,.cells,.mp-btn,[contenteditable]');
     if (!onBar && !anywhere) { y0 = null; return; }
     y0 = ty; x0 = e.touches[0].clientX; t0 = Date.now(); dy = 0; on = false;
   }, { passive: true });
@@ -639,10 +663,17 @@ function askDiscard(host, close) {
 }
 // réduit légèrement la fenêtre si elle dépasse la hauteur de l'écran : jamais besoin de la faire défiler
 function fitSheet() {
-  const pn = $('#sheet .panel'); if (!pn) return;
-  pn.style.zoom = 1;
-  const avail = window.innerHeight * 0.96, h = pn.scrollHeight;
-  if (h > avail) pn.style.zoom = Math.max(0.7, avail / h).toFixed(3);
+  // fenêtre trop haute pour l'écran : la barre, le titre et la ligne de résumé restent fixes en haut, le reste défile dessous (taille normale)
+  const pn = $('#sheet .panel'); if (!pn || pn.classList.contains('tall') || (typing() && pn.contains(document.activeElement))) return;
+  pn.style.zoom = '';
+  if (pn.scrollHeight <= window.innerHeight * 0.94 + 1) return;
+  const head = document.createElement('div'); head.className = 'shead';
+  const body = document.createElement('div'); body.className = 'sbody';
+  const kids = [...pn.children].filter(c => !c.classList.contains('grab'));
+  let i = 0;
+  if (kids[i] && (kids[i].tagName === 'H2' || kids[i].classList.contains('sbar'))) { head.append(kids[i]); i++; while (kids[i] && kids[i].classList.contains('sub')) { head.append(kids[i]); i++; } }
+  kids.slice(i).forEach(c => body.append(c));
+  pn.append(head, body); pn.classList.add('tall');
 }
 // même principe pour chaque page de l'accueil
 function fitPages() {
@@ -659,7 +690,14 @@ function fitPages() {
   });
 }
 let fitT;
-window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { if (window.__desk !== isDesk()) { window.__desk = isDesk(); if (S.ready && current.view !== 'login' && $('#sheet').hidden) return route(); } fitPages(); fitSheet(); fitRecap(); }, 120); });
+let lastW = window.innerWidth;
+const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !a.readOnly && !['checkbox', 'radio', 'button'].includes(a.type))); };
+window.addEventListener('resize', () => {
+  // sur iPhone (appli installée), ouvrir ou fermer le clavier change la hauteur de l'écran : on ne remet rien en page à ce moment-là,
+  // sinon la fenêtre bouge sous le doigt et la case touchée ne réagit pas
+  const sameW = window.innerWidth === lastW; lastW = window.innerWidth;
+  if (sameW && (typing() || !$('#sheet').hidden)) return;
+  clearTimeout(fitT); fitT = setTimeout(() => { if (window.__desk !== isDesk()) { window.__desk = isDesk(); if (S.ready && current.view !== 'login' && $('#sheet').hidden) return route(); } fitPages(); fitSheet(); fitRecap(); }, 120); });
 // position de défilement de la page affichée (zone du tableau, sinon la page)
 const scroller = () => document.querySelector('.tscroll');
 const getY = () => scroller() ? scroller().scrollTop : window.scrollY;
@@ -1738,7 +1776,7 @@ function recManageSheet(id, r) {
       <div class="form">
         <label>Motif<input id="eM" type="text" value="${esc(r.m)}"></label>
         <div class="row"><label>Montant<input id="eV" type="text" inputmode="decimal" value="${esc((Math.abs(r.v) / 100).toFixed(2).replace('.', ','))}"></label>
-          <label>Le … du mois<input id="eJ" type="number" min="1" max="31" value="${r.j}"></label></div>
+          <label>Le … du mois<input id="eJ" type="text" readonly inputmode="none" class="din" value="${r.j}" aria-label="Jour du mois"></label></div>
         ${segHtml('es', [[-1, 'Dépense'], [1, 'Gain']], r.v > 0 ? 1 : -1, 'sens')}
         ${payHtml('ep', r.p, r.a)}
         ${freqHtml('eF', r.f)}
@@ -2302,7 +2340,7 @@ function drawUpcoming(el, mode = 'all') {
    ========================================================= */
 const AV_COLORS = ['#FF9500', '#5856D6', '#34C759', '#FF2D55', '#007AFF', '#AF52DE', '#30B0C7', '#A2845E'];
 function viewRecurrents(app) {
-  app.innerHTML = `<div data-view="rec" class="scr">
+  app.innerHTML = `<div data-view="rec" class="scr rview2">
     <header class="top big"><div class="tt"><h1 class="large">Récurrents</h1></div><div class="acts"><span class="syncslot"></span><button type="button" class="icb blue" id="recNew" aria-label="Ajouter un récurrent">${ICON.plus}</button></div></header>
     ${banner()}
     <div id="recBody"></div></div>`;
@@ -2322,13 +2360,17 @@ function viewRecurrents(app) {
         <span class="val ${cls(r.v)}">${esc(signed(r.v))}</span>${ended ? '<span class="lnk">Reprendre</span>' : `<span class="chev">${ICON.chevR}</span>`}</span></button>`;
     };
     const deps = on.filter(([, r]) => r.v < 0), gains = on.filter(([, r]) => r.v > 0);
+    const keepY = $('#recBody .rscroll')?.scrollTop || 0;
     $('#recBody').innerHTML = !all.length
       ? `<div class="card emptycard"><p><b>Aucun récurrent pour le moment.</b></p><p class="cap">Loyer, abonnements, salaire : note-les ici une seule fois et choisis la fréquence. Ils s'ajoutent tout seuls à tes mois.</p><button type="button" class="btn primary" id="recNew2">Ajouter un récurrent</button></div>`
       : `<div class="card rtot"><div><span class="cap">Ce mois-ci, dépenses</span><b class="neg">${esc(money(dep))}</b></div><div><span class="cap">Revenus</span><b class="pos">${esc(money(gain))}</b></div></div>
+        <div class="rscroll">
         ${deps.length ? `<div class="secth">Dépenses</div><div class="list">${deps.map(x => line(x, false)).join('')}</div>` : ''}
         ${gains.length ? `<div class="secth">Revenus</div><div class="list">${gains.map(x => line(x, false)).join('')}</div>` : ''}
-        ${off.length ? `<div class="secth">Terminés</div><div class="list">${off.map(x => line(x, true)).join('')}</div><p class="hint">Ils restent visibles dans les mois où ils comptaient.</p>` : ''}`;
+        ${off.length ? `<div class="secth">Terminés</div><div class="list">${off.map(x => line(x, true)).join('')}</div><p class="hint">Ils restent visibles dans les mois où ils comptaient.</p>` : ''}
+        </div>`;
     $('#recNew2')?.addEventListener('click', recAddSheet);
+    const rs = $('#recBody .rscroll'); if (rs) rs.scrollTop = keepY;
   }
   $('#recBody').addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b) return;
@@ -2348,7 +2390,7 @@ function recAddSheet() {
     <div class="form" id="recForm">
       <label>Motif<input id="rM" type="text" placeholder="Ex : Netflix"></label>
       <div class="row"><label>Montant<input id="rV" type="text" inputmode="decimal" placeholder="0,00"></label>
-        <label>Le … de chaque mois<input id="rJ" type="number" min="1" max="31" inputmode="numeric" value="1"></label></div>
+        <label>Le … de chaque mois<input id="rJ" type="text" readonly inputmode="none" class="din" value="1" aria-label="Jour du mois"></label></div>
       ${segHtml('rs', [[-1, 'Dépense'], [1, 'Gain']], -1, 'sens')}
       ${payHtml('rp', accOn() ? null : 'cb')}
       ${freqHtml('rF', 1)}

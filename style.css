@@ -590,3 +590,26 @@ input.tin::placeholder{color:var(--ink3);opacity:1}
 .tws .wheel div{font-size:24px;font-variant-numeric:tabular-nums;backface-visibility:hidden;transform-origin:center center -60px}
 .tws .tsep{flex:none;align-self:center;font-size:24px;font-weight:600;position:relative;z-index:2;padding:0 4px 3px}
 .tnone{align-self:center;color:var(--blue);font-size:16px;padding:6px 14px 4px}
+
+/* fenêtre trop haute : haut fixe, contenu qui défile */
+#sheet .panel.tall{overflow:hidden;max-height:94vh;max-height:94dvh;padding-bottom:0;gap:0}
+#sheet .panel.tall .shead{flex:none;display:flex;flex-direction:column;gap:8px;padding:4px 0 12px;border-bottom:.5px solid var(--sep)}
+#sheet .panel.tall .sbody{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:12px 0 calc(16px + var(--safe-b))}
+
+/* page Récurrents : haut figé, seule la liste défile (sous le dock) ; le titre de section reste en haut, remplacé par le suivant */
+body[data-view="recurrents"]{overflow:hidden;height:100vh;height:100dvh}
+.rview2{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;padding-bottom:0}
+.rview2>header,.rview2>.banner{flex:none}
+.rview2 #recBody{flex:1;min-height:0;display:flex;flex-direction:column}
+.rview2 #recBody>.card{flex:none}
+.rscroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;margin:0 -16px;padding:0 16px calc(var(--dock) + 40px)}
+.rscroll>.secth{position:sticky;top:0;z-index:2;background:var(--bg);margin:0 -16px;padding:22px 32px 7px}
+@media (min-width:960px){.rscroll{padding-bottom:40px}}
+/* roulette du jour du mois */
+input.din{cursor:pointer;caret-color:transparent;font-size:16px}
+.dws .wheel{flex:0 0 120px}
+.dhint{margin:2px 0 4px;text-align:center;font-size:13px;color:var(--ink2)}
+.dhint.bad{color:var(--red)}
+.dtype{display:flex;justify-content:center;padding:52px 0}
+.dtype input{width:120px;text-align:center;font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;padding:10px;border-radius:12px;border:0;background:var(--card);color:var(--ink)}
+.rscroll>.secth::after{content:"";position:absolute;left:0;right:0;top:100%;height:10px;background:linear-gradient(var(--bg),transparent);pointer-events:none}
