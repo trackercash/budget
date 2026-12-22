@@ -633,3 +633,32 @@ input.din{cursor:pointer;caret-color:transparent;font-size:16px}
   .rview>*{flex:none}
   .rview>.rsc{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:calc(var(--dock) + 8px)}
 }
+
+/* ===== roulette unique ===== */
+.rw{--ih:40px;position:relative;display:flex;flex:1;height:calc(var(--ih)*7);overflow:hidden;touch-action:pan-y;user-select:none;-webkit-user-select:none;margin:4px 0 6px}
+.rw::before{content:"";position:absolute;left:0;right:0;top:calc(var(--ih)*3);height:var(--ih);border-radius:9px;background:var(--fill);pointer-events:none}
+.rw-c{flex:1 1 0;position:relative;height:100%;overflow-x:hidden;overflow-y:scroll;scroll-snap-type:y mandatory;overscroll-behavior:contain;touch-action:pan-y;scrollbar-width:none;padding:calc(var(--ih)*3) 0;outline:none}
+.rw-c::-webkit-scrollbar{display:none}
+.rw-c.wide{flex-grow:1.7}
+.rw-i{height:var(--ih);line-height:var(--ih);font-size:22px;text-align:center;font-variant-numeric:tabular-nums;color:var(--ink);scroll-snap-align:center;backface-visibility:hidden;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-c.r .rw-i{text-align:right;padding-right:22px}
+.rw-c.l .rw-i{text-align:left;padding-left:22px}
+.rw-sep{flex:none;align-self:center;font-size:22px;font-weight:600;padding:0 2px 3px;pointer-events:none;position:relative;z-index:1}
+.rw-lbl{display:flex;align-items:center;gap:8px}
+.rw-lbl>span{flex:none;font-size:20px;padding-left:8px}
+@supports (animation-timeline: view()){
+  .rw-i{animation:rw-tilt linear both;animation-timeline:view()}
+  @keyframes rw-tilt{
+    0%{transform:perspective(420px) translateZ(-70px) rotateX(-62deg);opacity:.1}
+    50%{transform:perspective(420px) translateZ(0) rotateX(0);opacity:1}
+    100%{transform:perspective(420px) translateZ(-70px) rotateX(62deg);opacity:.1}
+  }
+}
+@media (prefers-reduced-motion:reduce){.rw-i{animation:none!important;transform:none!important}}
+#tpov .panel{touch-action:none;transition:transform .32s cubic-bezier(.2,.8,.2,1)}
+#tpov .panel::after{content:"";position:absolute;left:0;right:0;top:calc(100% - 1px);height:70vh;background:var(--bg);pointer-events:none}
+@media (min-width:700px){#tpov .panel::after{display:none}}
+#tpov .dtype{height:120px;padding:0;align-items:center}
+input.dpin{cursor:pointer;caret-color:transparent;font-size:16px}
+input.dpin::placeholder{color:var(--ink3);opacity:1}
+.fqb{align-self:flex-start}

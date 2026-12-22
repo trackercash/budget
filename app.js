@@ -266,13 +266,8 @@ const mdiff = (a, b) => { const [ya, ma] = kParts(a), [yb, mb] = kParts(b); retu
 function recActive(r, k) { return r.debut <= k && (!r.fin || k <= r.fin) && mdiff(r.debut, k) % (r.f || 1) === 0; }
 function freqHtml(id, f) {
   f = f || 1; const yrs = f % 12 === 0; const n = yrs ? f / 12 : f;
-  return `<div class="field"><span class="flbl">Fréquence</span><div class="stepper" id="${id}" data-unit="${yrs ? 'a' : 'm'}">
-    <span>Tous les</span>
-    <button type="button" class="stb" data-st="-1" aria-label="Moins">−</button>
-    <input type="number" inputmode="numeric" min="1" max="99" value="${n}" aria-label="Nombre">
-    <button type="button" class="stb" data-st="1" aria-label="Plus">+</button>
-    <div class="seg mini"><button type="button" data-u="m" class="${yrs ? '' : 'on'}">mois</button><button type="button" data-u="a" class="${yrs ? 'on' : ''}">ans</button></div>
-  </div><small class="fhint">${esc(freqLabel(f))}</small></div>`;
+  return `<div class="field"><span class="flbl">Fréquence</span><button type="button" class="mp-btn fqb" aria-label="Choisir la fréquence"><span>${esc(freqLabel(f))}</span><i>▾</i></button>
+    <div class="stepper" id="${id}" data-unit="${yrs ? 'a' : 'm'}" hidden><input type="text" value="${n}" aria-label="Nombre" tabindex="-1"></div></div>`;
 }
 function freqGet(el) {
   const n = Math.max(1, Math.min(99, parseInt(el.querySelector('input').value, 10) || 1));
@@ -543,77 +538,210 @@ function timeHints(root) {
 }
 document.addEventListener('click', () => setTimeout(() => $$('.tph').forEach(w => w.classList.toggle('empty', !w.querySelector('input').value)), 0));
 // roulette des heures, comme l'alarme de l'iPhone : heures à gauche du « : », minutes à droite, qui tournent en boucle
-function timeOpen(inp) {
-  if ($('#tpov')) return;
-  const day = inp.classList.contains('din');   // jour du mois (1 à 31) au lieu de l'heure
-  const v = /^\d\d:\d\d$/.test(inp.value) ? inp.value : hhmm(now());
-  const [h0, m0] = v.split(':').map(Number), R = 5, IH = 44;
-  const d0 = Math.min(31, Math.max(1, parseInt(inp.value, 10) || 1));
-  const off = day ? 1 : 0;
-  const col = (n, cls, lbl) => `<div class="wheel ${cls}" data-n="${n}" tabindex="0" role="listbox" aria-label="${lbl}">${Array.from({ length: n * R }, (_, i) => `<div data-i="${i % n + off}">${day ? i % n + 1 : pad(i % n)}</div>`).join('')}</div>`;
-  const ov = document.createElement('div'); ov.id = 'tpov';
-  ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true" aria-label="Choisir l'heure"><div class="grab"></div>
-    <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>${day ? 'Jour du mois' : 'Heure'}</h2><button type="button" class="rt" data-ok>OK</button></div>
-    ${day ? `<div class="wheels tws dws">${col(31, 'h', 'Jour du mois')}</div><p class="dhint">Touche le chiffre du milieu pour le taper.</p>`
-      : `<div class="wheels tws">${col(24, 'h', 'Heures')}<div class="tsep">:</div>${col(60, 'mi', 'Minutes')}</div>
-    <button type="button" class="tnone" data-none>Sans heure</button>`}</div>`;
-  document.body.append(ov); document.body.classList.add('dim');
-  const wh = $('.wheel.h', ov), wmi = $('.wheel.mi', ov);
-  const ws = day ? [wh] : [wh, wmi];
-  const idx = w => Math.round(w.scrollTop / IH);
-  const val = w => Number(w.children[Math.max(0, Math.min(w.children.length - 1, idx(w)))].dataset.i);
-  const touched = new WeakMap();
-  const paint = w => {   // effet d'arrondi : les chiffres s'inclinent en s'éloignant du milieu
-    const c = w.scrollTop / IH, i0 = Math.max(0, Math.floor(c) - 6), i1 = Math.min(w.children.length - 1, Math.ceil(c) + 6);
-    (touched.get(w) || []).forEach(el => { el.style.transform = ''; el.style.opacity = ''; el.classList.remove('on'); });
-    const now2 = [];
-    for (let j = i0; j <= i1; j++) { const el = w.children[j], d = j - c; el.style.transform = `rotateX(${Math.max(-75, Math.min(75, -d * 18))}deg)`; el.style.opacity = String(Math.max(.15, 1 - Math.abs(d) * .18)); if (Math.abs(d) < .5) el.classList.add('on'); now2.push(el); }
-    touched.set(w, now2);
-  };
-  const recenter = w => { const n = Number(w.dataset.n), b = Math.floor(idx(w) / n); if (b !== 2) { w.scrollTop += (2 - b) * n * IH; paint(w); } };
-  const setTo = (w, n) => { w.scrollTop = (2 * Number(w.dataset.n) + n - off) * IH; paint(w); };
-  requestAnimationFrame(() => { if (day) setTo(wh, d0); else { setTo(wh, h0); setTo(wmi, m0); } wh.focus({ preventScroll: true }); });
-  let dIn = null;   // jour tapé au clavier numérique
-  const typeDay = () => {
-    const cur = val(wh), box = $('.wheels', ov);
-    box.outerHTML = `<div class="dtype"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="${cur}" aria-label="Jour du mois"></div>`;
-    $('.dhint', ov).textContent = 'Tape un jour de 1 à 31.';
-    dIn = $('.dtype input', ov); dIn.focus(); dIn.select();
-    dIn.addEventListener('input', () => { dIn.value = dIn.value.replace(/\D/g, '').slice(0, 2); });
-    dIn.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('[data-ok]', ov).click(); } });
-  };
-  ws.forEach(w => {
-    let t = null;
-    w.addEventListener('scroll', () => { paint(w); clearTimeout(t); t = setTimeout(() => recenter(w), 140); }, { passive: true });
-    w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (!d) return; if (day && d.classList.contains('on')) return typeDay(); w.scrollTo({ top: [...w.children].indexOf(d) * IH, behavior: 'smooth' }); });
-    w.addEventListener('keydown', e => {
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); w.scrollTo({ top: (idx(w) + (e.key === 'ArrowDown' ? 1 : -1)) * IH, behavior: 'smooth' }); }
-    });
-  });
-  const close = () => { ov.remove(); if ($('#sheet').hidden && !$('#mpov')) document.body.classList.remove('dim'); inp.focus({ preventScroll: true }); inp.blur(); };
-  const put = v2 => { inp.value = v2; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); };
-  let typed = '';   // au clavier : taper 1430 donne 14:30
-  ov.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
-    if (e.key === 'Enter') { e.preventDefault(); $('[data-ok]', ov).click(); return; }
-    if (dIn) return;
-    if (day && /^\d$/.test(e.key)) { typed = (typed + e.key).slice(-2); const dd = Number(typed); if (dd >= 1 && dd <= 31) setTo(wh, dd); else if (Number(e.key) >= 1) { typed = e.key; setTo(wh, Number(e.key)); } return; }
-    if (/^\d$/.test(e.key)) { typed = (typed + e.key).slice(-4); if (typed.length >= 3) { const hh = Number(typed.slice(0, typed.length - 2)), mm = Number(typed.slice(-2)); if (hh < 24 && mm < 60) { setTo(wh, hh); setTo(wmi, mm); } } }
-  });
-  $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
-  $('[data-ok]', ov).addEventListener('click', () => {
-    if (day) {
-      const dd = dIn ? parseInt(dIn.value, 10) : val(wh);
-      if (!(dd >= 1 && dd <= 31)) { $('.dhint', ov).textContent = 'Choisis un jour entre 1 et 31.'; $('.dhint', ov).classList.add('bad'); return; }
-      close(); put(String(dd)); return;
+/* =========================================================
+   Roulette : UN seul composant, réutilisé partout (jour, heure, date, mois, année, fréquence)
+   - défilement natif de l'iPhone (élan), arrêt net sur une valeur (scroll-snap)
+   - vertical uniquement : overflow-x hidden + touch-action pan-y ; rien ne bouge derrière (overscroll contain)
+   - effet cylindre calculé par le navigateur pendant le défilement (animation-timeline), sinon calcul léger
+     sur les seules lignes visibles (transform + opacity uniquement)
+   - boucle : la liste est répétée ; on recentre seulement quand elle est arrêtée
+   ========================================================= */
+const RW_NATIVE = window.CSS && CSS.supports('animation-timeline: view()');
+const RW_END = 'onscrollend' in window;
+function Wheel(opts) {
+  // opts : items [{v, t}], value, loop, align ('c'|'r'|'l'), wide, label, onChange(v), onCenterTap(v)
+  const items = opts.items, n = items.length, loop = !!opts.loop;
+  const reps = loop ? Math.max(5, Math.ceil(240 / n) | 1) : 1, mid = loop ? Math.floor(reps / 2) : 0;
+  const el = document.createElement('div');
+  el.className = 'rw-c' + (opts.align === 'r' ? ' r' : opts.align === 'l' ? ' l' : '') + (opts.wide ? ' wide' : '');
+  el.tabIndex = 0; el.setAttribute('role', 'listbox'); el.setAttribute('aria-label', opts.label || '');
+  let html = '';
+  for (let r = 0; r < reps; r++) for (let i = 0; i < n; i++) html += `<div class="rw-i">${esc(String(items[i].t))}</div>`;
+  el.innerHTML = html;
+  const rows = el.children;
+  let IH = 40, cur = -1, touching = false, idleT = 0, raf = 0, painted = [];
+  const pos = () => Math.round(el.scrollTop / IH);
+  const kOf = p => ((p % n) + n) % n;
+  const value = () => items[kOf(pos())].v;
+  const paint = () => {   // effet cylindre de secours
+    const c = el.scrollTop / IH, a = Math.max(0, Math.floor(c) - 4), b = Math.min(rows.length - 1, Math.ceil(c) + 4);
+    for (const r of painted) { r.style.transform = ''; r.style.opacity = ''; }
+    painted = [];
+    for (let j = a; j <= b; j++) {
+      const d = j - c, r = rows[j];
+      r.style.transform = `perspective(420px) translateZ(${-Math.min(80, Math.abs(d) * 17)}px) rotateX(${Math.max(-80, Math.min(80, -d * 19))}deg)`;
+      r.style.opacity = String(Math.max(.12, 1 - Math.abs(d) * .26));
+      painted.push(r);
     }
-    const hh = val(wh), mm = val(wmi); close(); put(`${pad(hh)}:${pad(mm)}`);
+  };
+  const recenter = () => {
+    if (!loop || touching) return;
+    const p = pos();
+    if (Math.floor(p / n) !== mid) { el.scrollTop = (mid * n + kOf(p)) * IH; if (!RW_NATIVE) paint(); }
+  };
+  const tick = () => {
+    raf = 0;
+    if (!RW_NATIVE) paint();
+    const k = kOf(pos());
+    if (k !== cur) { cur = k; opts.onChange && opts.onChange(items[k].v); }
+  };
+  el.addEventListener('scroll', () => {
+    if (!raf) raf = requestAnimationFrame(tick);
+    if (!RW_END) { clearTimeout(idleT); idleT = setTimeout(recenter, 180); }
+  }, { passive: true });
+  if (RW_END) el.addEventListener('scrollend', recenter);
+  el.addEventListener('touchstart', () => { touching = true; }, { passive: true });
+  el.addEventListener('touchend', () => { touching = false; if (!RW_END) { clearTimeout(idleT); idleT = setTimeout(recenter, 400); } }, { passive: true });
+  el.addEventListener('touchcancel', () => { touching = false; }, { passive: true });
+  el.addEventListener('click', e => {
+    const r = e.target.closest('.rw-i'); if (!r) return;
+    const j = Array.prototype.indexOf.call(rows, r);
+    if (j === pos()) { opts.onCenterTap && opts.onCenterTap(value()); return; }
+    el.scrollTo({ top: j * IH, behavior: 'smooth' });
   });
-  $('[data-none]', ov)?.addEventListener('click', () => { close(); put(''); });
+  el.addEventListener('keydown', e => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    e.preventDefault(); e.stopPropagation(); el.scrollTo({ top: (pos() + (e.key === 'ArrowDown' ? 1 : -1)) * IH, behavior: 'smooth' });
+  });
+  const set = (v, smooth) => {
+    const k = Math.max(0, items.findIndex(x => x.v === v));
+    let j = mid * n + k;
+    if (smooth && loop) { const p = pos(); j = p - kOf(p) + k; if (j - p > n / 2) j -= n; if (p - j > n / 2) j += n; }
+    el.scrollTo({ top: j * IH, behavior: smooth ? 'smooth' : 'auto' });
+    if (!smooth) tick();
+  };
+  const mount = () => { IH = rows[0].offsetHeight || 40; set(opts.value, false); };
+  return { el, get: value, set, mount };
+}
+function wheelRow(cols, sep) {   // une ou plusieurs colonnes côte à côte : on glisse sur toute la largeur
+  const box = document.createElement('div'); box.className = 'rw';
+  cols.forEach((c, i) => { if (i && sep) { const x = document.createElement('div'); x.className = 'rw-sep'; x.textContent = sep; box.append(x); } box.append(c.el); });
+  return box;
+}
+const rwRange = (a, b, f = x => x) => Array.from({ length: b - a + 1 }, (_, i) => ({ v: a + i, t: f(a + i) }));
+const RW_YEARS = y0 => rwRange(Math.min(2000, y0), Math.max(2100, y0));
+const RW_MONTHS = () => rwRange(1, 12, i => MOIS[i - 1]);
+
+// fenêtre du bas qui porte une roulette (par-dessus tout, même au-dessus d'une autre fenêtre)
+let rwLifted = false;
+const kbHeight = () => { const vv = window.visualViewport; const m = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : 0; return m > 120 ? m : Math.round(window.innerHeight * .36); };
+function kbLift(on) {   // saisie au clavier : la fenêtre monte juste au-dessus du clavier, d'un seul mouvement doux
+  rwLifted = on;
+  const pn = $('#tpov .panel'); if (!pn || window.matchMedia('(min-width:700px)').matches) return;
+  pn.style.transform = on ? `translateY(${-kbHeight()}px)` : '';
+}
+window.visualViewport?.addEventListener('resize', () => { if (rwLifted) kbLift(true); });
+function pickOpen(title, build, inp) {
+  if ($('#tpov')) return;
+  const ov = document.createElement('div'); ov.id = 'tpov';
+  ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="grab"></div>
+    <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>${esc(title)}</h2><button type="button" class="rt" data-ok>OK</button></div><div class="rwb"></div></div>`;
+  document.body.append(ov); document.body.classList.add('dim');
+  const wheels = [];
+  const close = () => {
+    rwLifted = false; ov.remove();
+    if ($('#sheet').hidden && !$('#mpov')) document.body.classList.remove('dim');
+    if (inp) { inp.focus({ preventScroll: true }); inp.blur(); }
+  };
+  const ok = build($('.rwb', ov), w => (wheels.push(w), w), close, $('[data-ok]', ov));
+  requestAnimationFrame(() => { wheels.forEach(w => w.mount()); wheels[0]?.el.focus({ preventScroll: true }); });
+  $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
+  $('[data-ok]', ov).addEventListener('click', () => { if ($('[data-ok]', ov).disabled) return; if (ok() !== false) close(); });
+  ov.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    else if (e.key === 'Enter') { e.preventDefault(); $('[data-ok]', ov).click(); }
+  });
   dragToClose($('.panel', ov), $('.backdrop', ov), null, close, ov);
+  return close;
+}
+const putVal = (inp, v) => { inp.value = v; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); };
+
+// heure (heures à gauche, minutes à droite, « Sans heure ») ou jour du mois (1 à 31, toucher le milieu = clavier)
+function timeOpen(inp) {
+  if (inp.classList.contains('din')) return dayOpen(inp);
+  const v = /^\d\d:\d\d$/.test(inp.value) ? inp.value : hhmm(now());
+  const [h0, m0] = v.split(':').map(Number);
+  pickOpen('Heure', (b, W, close) => {
+    const h = W(Wheel({ items: rwRange(0, 23, pad), value: h0, loop: true, align: 'r', label: 'Heures' }));
+    const m = W(Wheel({ items: rwRange(0, 59, pad), value: m0, loop: true, align: 'l', label: 'Minutes' }));
+    const none = document.createElement('button'); none.type = 'button'; none.className = 'tnone'; none.textContent = 'Sans heure';
+    none.addEventListener('click', () => { close(); putVal(inp, ''); });
+    b.append(wheelRow([h, m], ':'), none);
+    return () => { putVal(inp, `${pad(h.get())}:${pad(m.get())}`); };
+  }, inp);
+}
+function dayOpen(inp) {
+  const d0 = Math.min(31, Math.max(1, parseInt(inp.value, 10) || 1));
+  pickOpen('Jour du mois', (b, W) => {
+    const hint = document.createElement('p'); hint.className = 'dhint'; hint.textContent = 'Touche le chiffre du milieu pour le taper.';
+    let typed = null;
+    const w = W(Wheel({ items: rwRange(1, 31), value: d0, loop: true, label: 'Jour du mois', onCenterTap: v => {
+      const t = document.createElement('div'); t.className = 'dtype';
+      t.innerHTML = `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="${v}" aria-label="Jour du mois">`;
+      row.replaceWith(t); typed = t.firstChild; typed.focus({ preventScroll: true }); typed.select(); kbLift(true);
+      typed.addEventListener('input', () => { typed.value = typed.value.replace(/\D/g, '').slice(0, 2); });
+      hint.textContent = 'Tape un jour de 1 à 31.';
+    } }));
+    const row = wheelRow([w]); b.append(row, hint);
+    return () => {
+      const d = typed ? parseInt(typed.value, 10) : w.get();
+      if (!(d >= 1 && d <= 31)) { hint.textContent = 'Choisis un jour entre 1 et 31.'; hint.classList.add('bad'); return false; }
+      putVal(inp, String(d));
+    };
+  }, inp);
 }
 document.addEventListener('click', e => { const i = e.target.closest('input.tin,input.din'); if (i) timeOpen(i); });
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('input.tin,input.din')) { e.preventDefault(); timeOpen(e.target); } });
+
+// date d'une opération (jour + mois + année) : le champ garde la date 'AAAA-MM-JJ' et affiche « 21 déc. 2026 »
+const dateShow = iso => { const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso || ''); return m ? `${Number(m[3])} ${MOIS_C[Number(m[2]) - 1]} ${m[1]}` : ''; };
+const VAL = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function wireDate(inp) {
+  if (inp.__date) return; inp.__date = true;
+  const nat = VAL.get.call(inp); let iso = /^\d{4}-\d\d-\d\d$/.test(nat) ? nat : (inp.getAttribute('value') || '');
+  Object.defineProperty(inp, 'value', { configurable: true, get: () => iso, set: v => { iso = v || ''; VAL.set.call(inp, dateShow(iso)); } });
+  inp.value = iso;
+}
+new MutationObserver(() => $$('input.dpin').forEach(wireDate)).observe(document.body, { childList: true, subtree: true });
+function dateOpen(inp) {
+  wireDate(inp);
+  const t = now(), m0 = /^(\d{4})-(\d\d)-(\d\d)$/.exec(inp.value);
+  const [y0, mo0, d0] = m0 ? [Number(m0[1]), Number(m0[2]), Number(m0[3])] : [t.getFullYear(), t.getMonth() + 1, t.getDate()];
+  pickOpen('Date', (b, W) => {
+    let d, m, y;
+    const fix = () => { if (d && m && y) { const max = daysIn(y.get(), m.get()); if (d.get() > max) d.set(max, true); } };   // 31 février → 28
+    const later = () => setTimeout(fix, 250);
+    d = W(Wheel({ items: rwRange(1, 31), value: d0, loop: true, align: 'r', label: 'Jour', onChange: later }));
+    m = W(Wheel({ items: RW_MONTHS(), value: mo0, loop: true, wide: true, label: 'Mois', onChange: later }));
+    y = W(Wheel({ items: RW_YEARS(y0), value: y0, align: 'l', label: 'Année', onChange: later }));
+    b.append(wheelRow([d, m, y]));
+    return () => { const yy = y.get(), mm = m.get(); putVal(inp, `${yy}-${pad(mm)}-${pad(Math.min(d.get(), daysIn(yy, mm)))}`); };
+  }, inp);
+}
+document.addEventListener('click', e => { const i = e.target.closest('input.dpin'); if (i) dateOpen(i); });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('input.dpin')) { e.preventDefault(); dateOpen(e.target); } });
+
+// fréquence « Tous les N mois / ans »
+function freqOpen(st) {
+  const inp = st.querySelector('input'), yrs = st.dataset.unit === 'a';
+  const n0 = Math.max(1, Math.min(99, parseInt(inp.value, 10) || 1));
+  pickOpen('Fréquence', (b, W) => {
+    const hint = document.createElement('p'); hint.className = 'dhint';
+    let n, u;
+    const upd = () => { if (n && u) hint.textContent = freqLabel(u.get() === 'a' ? n.get() * 12 : n.get()); };
+    n = W(Wheel({ items: rwRange(1, 99), value: n0, align: 'r', label: 'Nombre', onChange: upd }));
+    u = W(Wheel({ items: [{ v: 'm', t: 'mois' }, { v: 'a', t: 'ans' }], value: yrs ? 'a' : 'm', align: 'l', label: 'Unité', onChange: upd }));
+    const lbl = document.createElement('div'); lbl.className = 'rw-lbl';
+    const x = document.createElement('span'); x.textContent = 'Tous les';
+    lbl.append(x, wheelRow([n, u])); b.append(lbl, hint);
+    return () => {
+      st.dataset.unit = u.get(); putVal(inp, String(n.get()));
+      const lb = st.parentElement.querySelector('.fqb span'); if (lb) lb.textContent = freqLabel(freqGet(st));
+    };
+  });
+}
+document.addEventListener('click', e => { const b = e.target.closest('.fqb'); if (b) freqOpen(b.parentElement.querySelector('.stepper')); });
+
 // quelque chose a-t-il été tapé ou changé dans la fenêtre ?
 function sheetDirty(pn) {
   return [...pn.querySelectorAll('input,textarea,select')].some(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked
@@ -621,36 +749,66 @@ function sheetDirty(pn) {
 }
 // comme sur l'iPhone : on tire la fenêtre vers le bas (par la barre, le titre, ou partout quand elle est en haut) pour la fermer
 function dragToClose(pn, bd, dirty, close, host) {
-  let y0 = null, x0 = 0, t0 = 0, dy = 0, on = false;
+  // la fenêtre suit le doigt dès le premier mouvement vers le bas ; si le contenu est défilé, il remonte d'abord,
+  // puis la fenêtre prend le relais ; au lâcher : fermeture ou retour doux selon la distance et la vitesse
+  let y0 = null, x0 = 0, dy = 0, mode = null, samples = [], fromBar = false, scroller = null;
   const base = () => window.matchMedia('(min-width:700px)').matches && host.id === 'sheet' ? 'translateX(-50%) ' : '';
-  const back = () => { pn.style.transition = 'transform .25s cubic-bezier(.2,.8,.2,1)'; pn.style.transform = ''; if (bd) { bd.style.transition = 'opacity .25s'; bd.style.opacity = ''; } };
+  const keepLift = () => host.id === 'tpov' && rwLifted ? -kbHeight() : 0;
+  const place = (y, t) => {
+    pn.style.transition = t ? `transform ${t}` : 'none';
+    pn.style.transform = `${base()}translateY(${y + keepLift()}px)`;
+    if (bd) { bd.style.transition = t ? `opacity ${t}` : 'none'; bd.style.opacity = String(Math.max(0, 1 - Math.max(0, y) / Math.max(320, pn.offsetHeight))); }
+  };
+  const back = () => {
+    pn.style.transition = 'transform .3s cubic-bezier(.25,1.08,.5,1)'; pn.style.transform = keepLift() ? `${base()}translateY(${keepLift()}px)` : '';
+    if (bd) { bd.style.transition = 'opacity .3s'; bd.style.opacity = ''; }
+  };
+  const scrollerOf = t => { for (let e = t; e && e !== pn; e = e.parentElement) { if (e.scrollHeight > e.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(e).overflowY)) return e; } return pn.scrollHeight > pn.clientHeight + 1 ? pn : null; };
   pn.addEventListener('touchstart', e => {
-    const t = e.target, top = pn.getBoundingClientRect().top, ty = e.touches[0].clientY;
-    const onBar = ty - top < 64 && !t.closest('button,a,input,select,textarea');
-    const sb = pn.querySelector('.sbody'), atTop = sb ? sb.scrollTop <= 0 || !sb.contains(t) : pn.scrollTop <= 0;
-    const anywhere = atTop && !typing() && !t.closest('input,textarea,select,.wheel,.wheels,.seg.accs,.cells,.mp-btn,[contenteditable]');
-    if (!onBar && !anywhere) { y0 = null; return; }
-    y0 = ty; x0 = e.touches[0].clientX; t0 = Date.now(); dy = 0; on = false;
+    const t = e.target;
+    if (t.closest('input,textarea,select,.wheel,.wheels,.rw,.seg.accs,.cells,[contenteditable]') || pn.closest('.discard') || e.touches.length > 1) { y0 = null; return; }
+    const top = pn.getBoundingClientRect().top;
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; dy = 0; mode = null; samples = [[Date.now(), y0]];
+    fromBar = y0 - top < 64 && !t.closest('button,a');
+    scroller = fromBar ? null : scrollerOf(t);
   }, { passive: true });
   pn.addEventListener('touchmove', e => {
-    if (y0 === null) return;
-    const d = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
-    if (!on) { if (Math.abs(d) < 8 && Math.abs(dx) < 8) return; if (d <= 0 || Math.abs(dx) > Math.abs(d)) { y0 = null; return; } on = true; }
-    dy = Math.max(0, d);
-    pn.style.transition = 'none'; pn.style.transform = `${base()}translateY(${dy}px)`;
-    if (bd) { bd.style.transition = 'none'; bd.style.opacity = String(Math.max(0, 1 - dy / 400)); }
+    if (y0 === null || mode === 'no') return;
+    const y = e.touches[0].clientY, x = e.touches[0].clientX;
+    samples.push([Date.now(), y]); if (samples.length > 6) samples.shift();
+    if (mode === null) {
+      const d = y - y0, dx = x - x0;
+      if (Math.abs(d) < 3 && Math.abs(dx) < 3) return;
+      if (Math.abs(dx) > Math.abs(d)) { mode = 'no'; return; }
+      const atTop = !scroller || scroller.scrollTop <= 0;
+      if (d > 0 && atTop && !(typing() && !fromBar)) { mode = 'drag'; y0 = y; }
+      else if (d < 0 && fromBar) { mode = 'drag'; y0 = y; }
+      else { mode = 'scroll'; }
+    }
+    if (mode === 'scroll') {   // relais : le contenu est revenu tout en haut et le doigt continue vers le bas
+      if (scroller && scroller.scrollTop <= 0 && y > samples[samples.length - 2][1] && !typing()) { mode = 'drag'; y0 = y; } else return;
+    }
+    const d = y - y0;
+    dy = d >= 0 ? d : -18 * (1 - 1 / (1 + -d / 90));   // vers le haut : légère résistance, comme sur l'iPhone
+    place(dy);
     if (e.cancelable) e.preventDefault();
   }, { passive: false });
   const end = () => {
-    if (y0 === null) return; y0 = null; if (!on) return;
-    const v = dy / Math.max(1, Date.now() - t0);
-    if (dy > 120 || (dy > 40 && v > 0.5)) {
+    if (y0 === null) return;
+    const was = mode; y0 = null; mode = null;
+    if (was !== 'drag') return;
+    const a = samples[0], b = samples[samples.length - 1];
+    const v = (b[1] - a[1]) / Math.max(16, b[0] - a[0]);   // vitesse des derniers instants (px/ms)
+    const h = pn.offsetHeight;
+    if (dy > Math.min(160, h * .35) || (dy > 24 && v > .55)) {
       if (dirty && dirty(pn)) { back(); askDiscard(host, close); return; }
-      pn.style.transition = 'transform .2s ease-in'; pn.style.transform = `${base()}translateY(110%)`; if (bd) { bd.style.transition = 'opacity .2s'; bd.style.opacity = '0'; }
-      setTimeout(close, 190);
+      const dur = Math.max(.2, Math.min(.32, (h - dy) / Math.max(1.2, v) / 1000));
+      place(h + 40, `${dur}s cubic-bezier(.3,.6,.4,1)`);
+      setTimeout(close, dur * 1000 - 10);
     } else back();
   };
-  pn.addEventListener('touchend', end); pn.addEventListener('touchcancel', () => { if (y0 !== null && on) back(); y0 = null; });
+  pn.addEventListener('touchend', end);
+  pn.addEventListener('touchcancel', () => { if (y0 !== null && mode === 'drag') back(); y0 = null; mode = null; });
 }
 // petite question avant de perdre ce qui a été tapé
 function askDiscard(host, close) {
@@ -772,39 +930,27 @@ function mpHtml(id, value, min = '', max = '') {
 function mpOpen(mp) {
   const inp = $('input', mp), min = mp.dataset.min || '', max = mp.dataset.max || '';
   const [y0, m0] = kParts(inp.value || todayK());
-  const ys = []; for (let yy = Math.min(2000, y0); yy <= Math.max(2100, y0); yy++) ys.push(yy);
-  const ov = document.createElement('div'); ov.id = 'mpov';
-  ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true"><div class="grab"></div>
-    <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>Choisir un mois</h2><button type="button" class="rt" data-ok>OK</button></div>
-    <div class="wheels"><div class="wheel m">${MOIS.map((n, i) => `<div data-i="${i + 1}">${n}</div>`).join('')}</div><div class="wheel y">${ys.map(v => `<div data-i="${v}">${v}</div>`).join('')}</div></div>
-    <p class="mp-note" hidden></p></div>`;
-  document.body.append(ov);
-  const wm = $('.wheel.m', ov), wy = $('.wheel.y', ov), note = $('.mp-note', ov), ok = $('[data-ok]', ov);
-  const idx = w => Math.max(0, Math.min(w.children.length - 1, Math.round(w.scrollTop / 44)));
-  const cur = () => mkey(Number(wy.children[idx(wy)].dataset.i), Number(wm.children[idx(wm)].dataset.i));
-  const paint = () => {
-    [wm, wy].forEach(w => { const i = idx(w); [...w.children].forEach((c, j) => c.classList.toggle('on', j === i)); });
-    const k = cur(), off = (min && k < min) || (max && k > max);
-    note.hidden = !off; note.textContent = off ? (min && k < min ? `Au plus tôt : ${kLabel(min)}` : `Au plus tard : ${kLabel(max)}`) : '';
-    ok.disabled = !!off;
-  };
-  requestAnimationFrame(() => { wm.scrollTop = (m0 - 1) * 44; wy.scrollTop = ys.indexOf(y0) * 44; paint(); });
-  [wm, wy].forEach(w => {
-    w.addEventListener('scroll', paint, { passive: true });
-    w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) w.scrollTo({ top: [...w.children].indexOf(d) * 44, behavior: 'smooth' }); });
-  });
-  document.body.classList.add('dim');
-  const close = () => { ov.remove(); if ($('#sheet').hidden) document.body.classList.remove('dim'); };
-  dragToClose($('.panel', ov), $('.backdrop', ov), null, close, ov);
-  $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
-  ok.addEventListener('click', () => {
-    const k = cur(); if (ok.disabled) return;
-    close(); inp.value = k; $('.mp-btn span', mp).textContent = kLabel(k);
-    inp.dispatchEvent(new Event('change', { bubbles: true }));
+  pickOpen('Choisir un mois', (b, W, close, okBtn) => {
+    const note = document.createElement('p'); note.className = 'mp-note'; note.hidden = true;
+    let m, y;
+    const cur = () => mkey(y.get(), m.get());
+    const chk = () => {
+      if (!m || !y) return;
+      const k = cur(), off = (min && k < min) || (max && k > max);
+      note.hidden = !off; note.textContent = off ? (min && k < min ? `Au plus tôt : ${kLabel(min)}` : `Au plus tard : ${kLabel(max)}`) : '';
+      okBtn.disabled = !!off;
+    };
+    m = W(Wheel({ items: RW_MONTHS(), value: m0, loop: true, wide: true, align: 'r', label: 'Mois', onChange: chk }));
+    y = W(Wheel({ items: RW_YEARS(y0), value: y0, align: 'l', label: 'Année', onChange: chk }));
+    b.append(wheelRow([m, y]), note);
+    return () => {
+      const k = cur(); if ((min && k < min) || (max && k > max)) return false;
+      inp.value = k; $('.mp-btn span', mp).textContent = kLabel(k);
+      inp.dispatchEvent(new Event('change', { bubbles: true }));
+    };
   });
 }
 document.addEventListener('click', e => { const bt = e.target.closest('.mp .mp-btn'); if (bt) mpOpen(bt.closest('.mp')); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#mpov')) { e.stopImmediatePropagation(); $('#mpov').remove(); } }, true);
 
 function monthRange() {
   const t = todayK(); const [y] = kParts(t);
@@ -951,17 +1097,11 @@ function slideIn(el) {
 // roulette façon iPhone : mois + année (ou année seule)
 function wheelSheet(k, yearOnly, done) {
   const [y0, m0] = kParts(k);
-  const ys = []; for (let yy = Math.min(2000, y0); yy <= Math.max(2100, y0); yy++) ys.push(yy);   // de 2000 à 2100, ouverte sur l'année affichée
-  openSheet(`<div class="sbar"><button type="button" class="l" data-close>Annuler</button><h2>${yearOnly ? 'Choisir une année' : 'Choisir un mois'}</h2><button type="button" class="rt" id="wok">OK</button></div>
-    <div class="wheels">${yearOnly ? '' : `<div class="wheel m" id="wm">${MOIS.map((n, i) => `<div data-i="${i + 1}">${n}</div>`).join('')}</div>`}<div class="wheel" id="wy">${ys.map(v => `<div data-i="${v}">${v}</div>`).join('')}</div></div>`, p => {
-    const wm = $('#wm', p), wy = $('#wy', p);
-    const pick = w => { const i = Math.max(0, Math.min(w.children.length - 1, Math.round(w.scrollTop / 44))); [...w.children].forEach((c, j) => c.classList.toggle('on', j === i)); return Number(w.children[i].dataset.i); };
-    requestAnimationFrame(() => { if (wm) { wm.scrollTop = (m0 - 1) * 44; pick(wm); } wy.scrollTop = ys.indexOf(y0) * 44; pick(wy); });
-    [wm, wy].filter(Boolean).forEach(w => {
-      w.addEventListener('scroll', () => pick(w), { passive: true });
-      w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) w.scrollTo({ top: [...w.children].indexOf(d) * 44, behavior: 'smooth' }); });
-    });
-    $('#wok', p).addEventListener('click', () => { const yy = pick(wy), mm = wm ? pick(wm) : m0; closeSheet(); done(mkey(yy, mm)); });
+  pickOpen(yearOnly ? 'Choisir une année' : 'Choisir un mois', (b, W) => {
+    const m = yearOnly ? null : W(Wheel({ items: RW_MONTHS(), value: m0, loop: true, wide: true, align: 'r', label: 'Mois' }));
+    const y = W(Wheel({ items: RW_YEARS(y0), value: y0, align: yearOnly ? 'c' : 'l', label: 'Année' }));
+    b.append(wheelRow(m ? [m, y] : [y]));
+    return () => { const yy = y.get(), mm = m ? m.get() : m0; setTimeout(() => done(mkey(yy, mm)), 0); };
   });
 }
 function banner() {
@@ -1033,7 +1173,7 @@ function viewHome(app) {
           <label class="flag st" title="Épingler sur l'accueil" aria-label="Épingler"><input type="checkbox" id="hStar">${ICON.star}</label></div></div>
         <div class="other" id="other" hidden>
           <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span></div>
-          <div class="drow"><input type="date" id="oDate" aria-label="Date"><input type="text" readonly inputmode="none" class="tin" placeholder="00:00" id="oTime" aria-label="Heure"></div>
+          <div class="drow"><input type="text" readonly inputmode="none" class="dpin" id="oDate" placeholder="Choisir" aria-label="Date"><input type="text" readonly inputmode="none" class="tin" placeholder="00:00" id="oTime" aria-label="Heure"></div>
         </div>
         <div class="preview" id="preview">Note ce que tu viens de dépenser ou de recevoir.</div>
         <button type="button" class="btn primary ok" id="btnOk" disabled>Valider</button>
@@ -1676,7 +1816,7 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
       ${segHtml('fq', [['now', "Aujourd'hui"], ['other', 'Autre date']], wasToday ? 'now' : 'other', 'pills')}
       <div class="other" id="fOther" ${wasToday ? 'hidden' : ''}>
         <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span></div>
-        <div class="drow dt"><input type="date" id="fD" aria-label="Date" value="${dateVal}"><input type="text" readonly inputmode="none" class="tin" placeholder="00:00" id="fT" aria-label="Heure" value="${esc(o.t || '')}"></div>
+        <div class="drow dt"><input type="text" readonly inputmode="none" class="dpin" id="fD" placeholder="Choisir" aria-label="Date" value="${dateVal}"><input type="text" readonly inputmode="none" class="tin" placeholder="00:00" id="fT" aria-label="Heure" value="${esc(o.t || '')}"></div>
       </div>
       <div class="flags">
         ${fromRec ? '' : `<label class="chip pv" title="Prévu : pas encore arrivé, ne compte pas dans les totaux"><input type="checkbox" id="fPr" ${o.pr ? 'checked' : ''}>${ICON.clock}Prévu</label>`}
