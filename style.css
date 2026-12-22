@@ -195,7 +195,9 @@ label.star input{width:20px;height:20px;accent-color:var(--blue)}
 
 /* ---------- accueil ---------- */
 .homeview{position:relative;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
-.homeview .amb{position:absolute;inset:0 0 auto 0;height:380px;background:linear-gradient(180deg,var(--amb) 0%,color-mix(in srgb,var(--amb) 55%,var(--bg)) 38%,var(--bg) 100%);pointer-events:none}
+.homeview .amb{--ambS:calc(var(--safe-t) + 40px);position:absolute;inset:0 0 auto 0;height:calc(var(--ambS) + 460px);pointer-events:none;
+  /* couleur unie derrière l'heure et un peu plus bas (la bande de l'iPhone s'y fond sans raccord), puis descente très douce */
+  background:linear-gradient(180deg,var(--amb) 0,var(--amb) var(--ambS),color-mix(in oklab,var(--amb) 97%,var(--bg)) calc(var(--ambS) + 40px),color-mix(in oklab,var(--amb) 91%,var(--bg)) calc(var(--ambS) + 85px),color-mix(in oklab,var(--amb) 82%,var(--bg)) calc(var(--ambS) + 130px),color-mix(in oklab,var(--amb) 70%,var(--bg)) calc(var(--ambS) + 175px),color-mix(in oklab,var(--amb) 57%,var(--bg)) calc(var(--ambS) + 220px),color-mix(in oklab,var(--amb) 43%,var(--bg)) calc(var(--ambS) + 265px),color-mix(in oklab,var(--amb) 30%,var(--bg)) calc(var(--ambS) + 310px),color-mix(in oklab,var(--amb) 18%,var(--bg)) calc(var(--ambS) + 355px),color-mix(in oklab,var(--amb) 9%,var(--bg)) calc(var(--ambS) + 395px),color-mix(in oklab,var(--amb) 3%,var(--bg)) calc(var(--ambS) + 430px),var(--bg) calc(var(--ambS) + 460px))}
 .home-top{position:relative}
 @media (max-width:899px){
   .home-top{padding-top:calc(var(--safe-t) + 30px)}
@@ -511,7 +513,6 @@ html,body{overscroll-behavior-y:none}
   #tabs svg.ico{width:21px;height:21px}
   .top{padding:calc(var(--safe-t) + 26px) 32px 10px}
   .homeview{height:auto;min-height:100vh;overflow:visible}
-  .homeview .amb{height:440px}
   .homeview .banner{margin-inline:32px}
   .pager{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:20px;overflow:visible;padding:0 32px 40px;margin-top:14px;max-width:1500px}
   .pg{padding:0;overflow:visible}
