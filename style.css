@@ -302,7 +302,7 @@ label.star input{width:20px;height:20px;accent-color:var(--blue)}
 .cells::-webkit-scrollbar{display:none}
 .cells .op{flex:0 0 calc(33.333% - 2px);scroll-snap-align:start}
 .cw.hasmore .cells{-webkit-mask-image:linear-gradient(to right,#000 72%,transparent 100%);mask-image:linear-gradient(to right,#000 72%,transparent 100%)}
-.nx{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:none;align-items:center;gap:1px;padding:4px 7px 4px 9px;border-radius:12px;background:var(--blue);color:#fff;font-size:12px;font-weight:600}
+.nx{position:absolute;right:4px;top:5px;display:none;align-items:center;gap:1px;padding:4px 7px 4px 9px;border-radius:12px;background:var(--blue);color:#fff;font-size:12px;font-weight:600}
 .nx svg.ico{width:11px;height:11px}
 .cw.hasmore .nx{display:flex}
 .op{padding:8px 6px;display:flex;flex-direction:column;justify-content:center;gap:3px;text-align:left;border-radius:10px;margin:3px 1px;min-width:0;color:var(--ink)}
@@ -421,13 +421,14 @@ table.sum{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeri
 
 /* ---------- fenêtres (feuille iOS qui monte du bas) ---------- */
 #sheet{position:fixed;inset:0;z-index:50}
-#mpov{position:fixed;inset:0;z-index:70}
-#mpov .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.38);animation:fadein .2s}
-#mpov .panel{position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:14px 14px 0 0;padding:0 16px calc(16px + var(--safe-b));display:flex;flex-direction:column;gap:6px;animation:up .3s cubic-bezier(.2,.8,.2,1)}
-#mpov h2{margin:0;font-size:17px;font-weight:600;text-align:center}
+#mpov,#tpov{position:fixed;inset:0;z-index:70}
+#tpov{z-index:72}
+#mpov .backdrop,#tpov .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.38);animation:fadein .2s}
+#mpov .panel,#tpov .panel{position:absolute;left:0;right:0;bottom:0;background:var(--bg);border-radius:14px 14px 0 0;padding:0 16px calc(16px + var(--safe-b));display:flex;flex-direction:column;gap:6px;animation:up .3s cubic-bezier(.2,.8,.2,1)}
+#mpov h2,#tpov h2{margin:0;font-size:17px;font-weight:600;text-align:center}
 #mpov .rt:disabled{opacity:.35}
 .mp-note{margin:0 0 4px;text-align:center;font-size:14px;color:var(--ink2)}
-@media (min-width:700px){#mpov .panel{left:50%;right:auto;width:420px;transform:translateX(-50%);bottom:auto;top:20vh;border-radius:16px;animation:none}}
+@media (min-width:700px){#mpov .panel,#tpov .panel{left:50%;right:auto;width:420px;transform:translateX(-50%);bottom:auto;top:20vh;border-radius:16px;animation:none}}
 #sheet .backdrop{position:absolute;inset:0;background:rgba(0,0,0,.38);animation:fadein .2s}
 #sheet .panel{position:absolute;left:0;right:0;bottom:0;max-height:94vh;overflow:auto;background:var(--bg);border-radius:14px 14px 0 0;padding:0 16px calc(16px + var(--safe-b));display:flex;flex-direction:column;gap:12px;animation:up .3s cubic-bezier(.2,.8,.2,1);transform-origin:bottom center}
 @keyframes up{from{transform:translateY(40%);opacity:.4}to{transform:none;opacity:1}}
@@ -560,4 +561,26 @@ html,body{overscroll-behavior-y:none}
 .discard .dbox{width:min(420px,calc(100% - 24px));margin-bottom:calc(14px + var(--safe-b));background:var(--card);border-radius:18px;padding:16px;display:grid;gap:8px;text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.3)}
 .discard .dbox b{font-size:17px}
 .discard .dbox p{margin:0 0 6px;color:var(--ink2);font-size:14px}
-#sheet .panel,#mpov .panel{touch-action:pan-y}
+#sheet .panel,#mpov .panel,#tpov .panel{touch-action:pan-y}
+
+/* le haut du tableau et du récap : le glissement horizontal est pour changer de mois, le vertical fait toujours défiler */
+.tview .stick,.rview>header{touch-action:pan-y}
+
+/* heure vide : « 00:00 » en gris clair */
+.tph{position:relative;display:block;flex:1;min-width:0}
+.tph>input{width:100%}
+.tph.empty>input{color:transparent}
+.tph.empty::after{content:"00:00";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--ink3);font-size:16px;pointer-events:none}
+/* fenêtre ouverte : la bande de l'heure s'assombrit comme le reste */
+#topfill{transition:background-color .2s}
+body.dim #topfill{background-color:color-mix(in srgb,var(--bg) 62%,#000)}
+body.dim[data-view="home"] #topfill{background-color:color-mix(in srgb,var(--amb) 62%,#000)}
+
+/* case d'heure : on touche, la roulette s'ouvre */
+input.tin{cursor:pointer;caret-color:transparent;text-align:center;font-size:16px}
+input.tin::placeholder{color:var(--ink3);opacity:1}
+.tws{justify-content:center;gap:0}
+.tws .wheel{flex:0 0 96px;perspective:600px;outline:none}
+.tws .wheel div{font-size:24px;font-variant-numeric:tabular-nums;backface-visibility:hidden;transform-origin:center center -60px}
+.tws .tsep{flex:none;align-self:center;font-size:24px;font-weight:600;position:relative;z-index:2;padding:0 4px 3px}
+.tnone{align-self:center;color:var(--blue);font-size:16px;padding:6px 14px 4px}

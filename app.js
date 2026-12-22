@@ -20,8 +20,8 @@ const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️'
 const DEFAULT_COLS = 12;
 // icônes dessinées (elles prennent la couleur du texte : claires ou sombres selon le thème)
 const ICON = {
-  redo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17.2 18.3A8 8 0 1 1 14.4 4.4" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/><path d="M13.6 4.4H19.6V10.2" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  undo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(24 0) scale(-1 1)"><path d="M17.2 18.3A8 8 0 1 1 14.4 4.4" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"/><path d="M13.6 4.4H19.6V10.2" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/></g></svg>',
+  redo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.57 13.26A7.6 7.6 0 1 1 15.21 5.71" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M13.96 1.73L15.76 5.97L11.36 7.31" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  undo: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><g transform="translate(24 0) scale(-1 1)"><path d="M19.57 13.26A7.6 7.6 0 1 1 15.21 5.71" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M13.96 1.73L15.76 5.97L11.36 7.31" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></g></svg>',
   gear: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></g></svg>',
   search: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9.6" cy="9.6" r="6.4" fill="none" stroke="currentColor" stroke-width="2.3"/><path d="M14.4 14.4L20.6 20.6" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/></svg>'
 };
@@ -529,9 +529,68 @@ function openSheet(html, mount) {
   mount && mount($('.panel', s));
   const pn = $('.panel', s);
   dragToClose(pn, $('.backdrop', s), sheetDirty, closeSheet, s);
+  timeHints(pn); document.body.classList.add('dim');
   fitSheet();
   pn.addEventListener('click', () => setTimeout(fitSheet, 0));
 }
+// case d'heure vide : on montre « 00:00 » en gris, comme exemple (rien n'est enregistré tant qu'on ne choisit pas une heure)
+function timeHints(root) {
+  $$('input[type=time]', root || document).forEach(i => {
+    let w = i.parentElement;
+    if (!w.classList.contains('tph')) { w = document.createElement('span'); w.className = 'tph'; i.before(w); w.append(i); ['input', 'change', 'blur'].forEach(ev => i.addEventListener(ev, () => w.classList.toggle('empty', !i.value))); }
+    w.classList.toggle('empty', !i.value);
+  });
+}
+document.addEventListener('click', () => setTimeout(() => $$('.tph').forEach(w => w.classList.toggle('empty', !w.querySelector('input').value)), 0));
+// roulette des heures, comme l'alarme de l'iPhone : heures à gauche du « : », minutes à droite, qui tournent en boucle
+function timeOpen(inp) {
+  if ($('#tpov')) return;
+  const v = /^\d\d:\d\d$/.test(inp.value) ? inp.value : hhmm(now());
+  const [h0, m0] = v.split(':').map(Number), R = 5, IH = 44;
+  const col = (n, cls, lbl) => `<div class="wheel ${cls}" data-n="${n}" tabindex="0" role="listbox" aria-label="${lbl}">${Array.from({ length: n * R }, (_, i) => `<div data-i="${i % n}">${pad(i % n)}</div>`).join('')}</div>`;
+  const ov = document.createElement('div'); ov.id = 'tpov';
+  ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true" aria-label="Choisir l'heure"><div class="grab"></div>
+    <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>Heure</h2><button type="button" class="rt" data-ok>OK</button></div>
+    <div class="wheels tws">${col(24, 'h', 'Heures')}<div class="tsep">:</div>${col(60, 'mi', 'Minutes')}</div>
+    <button type="button" class="tnone" data-none>Sans heure</button></div>`;
+  document.body.append(ov); document.body.classList.add('dim');
+  const wh = $('.wheel.h', ov), wmi = $('.wheel.mi', ov);
+  const idx = w => Math.round(w.scrollTop / IH);
+  const val = w => Number(w.children[Math.max(0, Math.min(w.children.length - 1, idx(w)))].dataset.i);
+  const touched = new WeakMap();
+  const paint = w => {   // effet d'arrondi : les chiffres s'inclinent en s'éloignant du milieu
+    const c = w.scrollTop / IH, i0 = Math.max(0, Math.floor(c) - 6), i1 = Math.min(w.children.length - 1, Math.ceil(c) + 6);
+    (touched.get(w) || []).forEach(el => { el.style.transform = ''; el.style.opacity = ''; el.classList.remove('on'); });
+    const now2 = [];
+    for (let j = i0; j <= i1; j++) { const el = w.children[j], d = j - c; el.style.transform = `rotateX(${Math.max(-75, Math.min(75, -d * 18))}deg)`; el.style.opacity = String(Math.max(.15, 1 - Math.abs(d) * .18)); if (Math.abs(d) < .5) el.classList.add('on'); now2.push(el); }
+    touched.set(w, now2);
+  };
+  const recenter = w => { const n = Number(w.dataset.n), b = Math.floor(idx(w) / n); if (b !== 2) { w.scrollTop += (2 - b) * n * IH; paint(w); } };
+  const setTo = (w, n) => { w.scrollTop = (2 * Number(w.dataset.n) + n) * IH; paint(w); };
+  requestAnimationFrame(() => { setTo(wh, h0); setTo(wmi, m0); wh.focus({ preventScroll: true }); });
+  [wh, wmi].forEach(w => {
+    let t = null;
+    w.addEventListener('scroll', () => { paint(w); clearTimeout(t); t = setTimeout(() => recenter(w), 140); }, { passive: true });
+    w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) w.scrollTo({ top: [...w.children].indexOf(d) * IH, behavior: 'smooth' }); });
+    w.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); w.scrollTo({ top: (idx(w) + (e.key === 'ArrowDown' ? 1 : -1)) * IH, behavior: 'smooth' }); }
+    });
+  });
+  const close = () => { ov.remove(); if ($('#sheet').hidden && !$('#mpov')) document.body.classList.remove('dim'); inp.focus({ preventScroll: true }); inp.blur(); };
+  const put = v2 => { inp.value = v2; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); };
+  let typed = '';   // au clavier : taper 1430 donne 14:30
+  ov.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); return; }
+    if (e.key === 'Enter') { e.preventDefault(); $('[data-ok]', ov).click(); return; }
+    if (/^\d$/.test(e.key)) { typed = (typed + e.key).slice(-4); if (typed.length >= 3) { const hh = Number(typed.slice(0, typed.length - 2)), mm = Number(typed.slice(-2)); if (hh < 24 && mm < 60) { setTo(wh, hh); setTo(wmi, mm); } } }
+  });
+  $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
+  $('[data-ok]', ov).addEventListener('click', () => { const hh = val(wh), mm = val(wmi); close(); put(`${pad(hh)}:${pad(mm)}`); });
+  $('[data-none]', ov).addEventListener('click', () => { close(); put(''); });
+  dragToClose($('.panel', ov), $('.backdrop', ov), null, close, ov);
+}
+document.addEventListener('click', e => { const i = e.target.closest('input.tin'); if (i) timeOpen(i); });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('input.tin')) { e.preventDefault(); timeOpen(e.target); } });
 // quelque chose a-t-il été tapé ou changé dans la fenêtre ?
 function sheetDirty(pn) {
   return [...pn.querySelectorAll('input,textarea,select')].some(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked
@@ -603,6 +662,7 @@ let fitT;
 window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { if (window.__desk !== isDesk()) { window.__desk = isDesk(); if (S.ready && current.view !== 'login' && $('#sheet').hidden) return route(); } fitPages(); fitSheet(); fitRecap(); }, 120); });
 function closeSheet() {
   const s = $('#sheet'); s.hidden = true; s.innerHTML = '';
+  if (!$('#mpov')) document.body.classList.remove('dim');
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // referme le clavier
   const pos = sheetPos; sheetPos = null;
   if (!pos || pos.view !== location.hash) return;
@@ -610,7 +670,7 @@ function closeSheet() {
   const restore = () => { if (location.hash !== pos.view || !$('#sheet').hidden) return; window.scrollTo(0, pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
   restore(); requestAnimationFrame(restore); setTimeout(restore, 120); setTimeout(restore, 400);
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden && !$('#tpov') && !$('#mpov')) closeSheet(); });
 
 // bouton ± : le pavé numérique de l'iPhone n'a pas de touche « − »
 document.addEventListener('click', e => {
@@ -691,7 +751,8 @@ function mpOpen(mp) {
     w.addEventListener('scroll', paint, { passive: true });
     w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) w.scrollTo({ top: [...w.children].indexOf(d) * 44, behavior: 'smooth' }); });
   });
-  const close = () => ov.remove();
+  document.body.classList.add('dim');
+  const close = () => { ov.remove(); if ($('#sheet').hidden) document.body.classList.remove('dim'); };
   dragToClose($('.panel', ov), $('.backdrop', ov), null, close, ov);
   $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
   ok.addEventListener('click', () => {
@@ -798,17 +859,18 @@ function topBar(title, opts = {}) {
 /* ---------- titre de mois : glisser = suivant / précédent, toucher = roulette ---------- */
 function bindSwipe(el, slide, tap, zone = el) {
   const name = () => el.querySelector('.large');
-  let x0 = null, y0 = 0, t0 = 0, moved = false, swiped = 0;
+  let x0 = null, y0 = 0, t0 = 0, moved = false, swiped = 0, lastDx = 0;
   const reset = () => { const n = name(); if (!n) return; n.style.transition = ''; n.style.transform = ''; n.style.opacity = ''; };
   zone.addEventListener('touchstart', e => {
     // dans la zone élargie, les boutons, champs et listes qui se glissent gardent leur geste
     if (!el.contains(e.target) && e.target.closest('button,a,input,select,textarea,.seg,.vseg,.pop')) { x0 = null; return; }
-    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); moved = false;
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); moved = false; lastDx = 0;
   }, { passive: true });
   zone.addEventListener('touchmove', e => {
     if (x0 === null) return;
     const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
     if (!moved && Math.abs(dy) > Math.abs(dx)) return;
+    lastDx = dx;
     if (Math.abs(dx) > 6) { moved = true; const n = name(); n.style.transition = 'none'; n.style.transform = `translateX(${dx * .6}px)`; n.style.opacity = 1 - Math.min(.7, Math.abs(dx) / 200); }
   }, { passive: true });
   zone.addEventListener('touchend', e => {
@@ -820,7 +882,11 @@ function bindSwipe(el, slide, tap, zone = el) {
     if (horiz && (Math.abs(dx) > 50 || fast)) { slide(dx < 0 ? 1 : -1); swiped = Date.now(); }
     else { reset(); if (moved) swiped = Date.now(); }
   });
-  zone.addEventListener('touchcancel', () => { x0 = null; reset(); });
+  zone.addEventListener('touchcancel', () => {
+    // iOS peut interrompre le geste (élan du défilement) : s'il était déjà bien horizontal, on change quand même de mois
+    if (x0 !== null && moved && Math.abs(lastDx) > 40) { x0 = null; slide(lastDx < 0 ? 1 : -1); swiped = Date.now(); return; }
+    x0 = null; reset();
+  });
   el.addEventListener('click', () => { if (Date.now() - swiped > 450) tap(); });
   el.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(); }
@@ -876,6 +942,7 @@ function route() {
   const fn = views[view] || viewHome;
   document.body.dataset.view = views[view] ? view || 'home' : 'home';
   current = { view, update: fn(app, arg) || null };
+  timeHints(app);
   if (!S.keepScroll) window.scrollTo(0, 0);
   S.keepScroll = false;
   renderTabs(view === 'depart' ? 'reglages' : views[view] ? view : '');
@@ -924,7 +991,7 @@ function viewHome(app) {
           <label class="flag st" title="Épingler sur l'accueil" aria-label="Épingler"><input type="checkbox" id="hStar">${ICON.star}</label></div></div>
         <div class="other" id="other" hidden>
           <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span></div>
-          <div class="drow"><input type="date" id="oDate" aria-label="Date"><input type="time" id="oTime" aria-label="Heure"></div>
+          <div class="drow"><input type="date" id="oDate" aria-label="Date"><input type="text" readonly inputmode="none" class="tin" placeholder="00:00" id="oTime" aria-label="Heure"></div>
         </div>
         <div class="preview" id="preview">Note ce que tu viens de dépenser ou de recevoir.</div>
         <button type="button" class="btn primary ok" id="btnOk" disabled>Valider</button>
@@ -1359,8 +1426,10 @@ function viewTable(app, arg) {
       $$('.cw.hasmore', tw).forEach(cw => {
         const c = $('.cells', cw), nx = $('.nx', cw), ops = $$('.op', c);
         const upd = () => {
-          const right = c.getBoundingClientRect().right - 4;
-          const hidden = ops.filter(o => o.getBoundingClientRect().right > right).length;
+          // au bout de la ligne : plus rien de caché ; sinon on compte les cases coupées de plus de quelques pixels
+          const atEnd = c.scrollLeft + c.clientWidth >= c.scrollWidth - 3;
+          const right = c.getBoundingClientRect().right + 3;
+          const hidden = atEnd ? 0 : ops.filter(o => !o.classList.contains('addc') && o.getBoundingClientRect().right > right).length;
           cw.classList.toggle('hasmore', hidden > 0);
           nx.firstChild.textContent = '+' + hidden;
         };
@@ -1564,7 +1633,7 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
       ${segHtml('fq', [['now', "Aujourd'hui"], ['other', 'Autre date']], wasToday ? 'now' : 'other', 'pills')}
       <div class="other" id="fOther" ${wasToday ? 'hidden' : ''}>
         <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span></div>
-        <div class="drow dt"><input type="date" id="fD" aria-label="Date" value="${dateVal}"><input type="time" id="fT" aria-label="Heure" value="${esc(o.t || '')}"></div>
+        <div class="drow dt"><input type="date" id="fD" aria-label="Date" value="${dateVal}"><input type="text" readonly inputmode="none" class="tin" placeholder="00:00" id="fT" aria-label="Heure" value="${esc(o.t || '')}"></div>
       </div>
       <div class="flags">
         ${fromRec ? '' : `<label class="chip pv" title="Prévu : pas encore arrivé, ne compte pas dans les totaux"><input type="checkbox" id="fPr" ${o.pr ? 'checked' : ''}>${ICON.clock}Prévu</label>`}
