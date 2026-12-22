@@ -679,7 +679,7 @@ body.enter .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,
 .rmini{position:absolute;left:0;right:0;bottom:0;display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px 16px;opacity:0;pointer-events:none;animation:rb-mini 1s linear both paused}
 .rmini b{display:block;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
 .rmini i{display:block;font-style:normal;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;opacity:.8;line-height:1.3}
-@keyframes rb-top{from{top:0;background-color:var(--card);box-shadow:0 0 0 rgba(0,0,0,0)}to{top:calc(var(--H) - var(--h));background-color:color-mix(in srgb,var(--bub,var(--card)) 84%,transparent);box-shadow:0 0 0 .5px rgba(128,128,128,.28),0 8px 26px rgba(0,0,0,.16)}}
+@keyframes rb-top{from{top:0;background-color:var(--card);box-shadow:0 0 0 rgba(0,0,0,0)}to{top:calc(var(--H) - var(--h));background-color:var(--glass);box-shadow:0 0 0 .5px rgba(128,128,128,.22),0 4px 14px rgba(0,0,0,.10)}}
 @keyframes rb-full{0%{opacity:1;transform:none}60%,100%{opacity:0;transform:scale(.97)}}
 @keyframes rb-mini{0%,30%{opacity:0;transform:translateY(4px)}85%,100%{opacity:1;transform:none}}
 @supports (animation-timeline: scroll()){
@@ -707,7 +707,6 @@ body.enter .split i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.
 .rtin{-webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8)}
 .rbub{pointer-events:none}.rtin{pointer-events:auto}
 /* Récurrents : la liste s'efface doucement sous la bande du haut, sans fond autour de la bulle */
-body[data-view="recurrents"] #topfill::after{content:"";position:absolute;left:0;right:0;top:100%;height:14px;background:linear-gradient(var(--bg),transparent)}
+body[data-view="recurrents"] #topfill{display:none}   /* la bulle flotte seule, comme le dock : la liste glisse librement derrière */
 .row .tx>span.rs1{}
 .row .tx>span.rs2{margin-top:0}
-html.dark .rbub{--bub:var(--card2)}
