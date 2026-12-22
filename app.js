@@ -1845,7 +1845,7 @@ function viewRecap(app, arg) {
     </header>
     ${banner()}
     <div class="bar2"><div class="vseg wide" id="rseg"><button type="button" data-r="m" class="${yearMode ? '' : 'on'}">Mois</button><button type="button" data-r="y" class="${yearMode ? 'on' : ''}">Année</button></div></div>
-    <div class="rin" id="rc"></div></div>`;
+    <div class="rsc"><div class="rin" id="rc"></div></div></div>`;
   const rt = $('#rt');
   const go = kk => yearMode ? `#/recap/${kk.slice(0, 4)}` : `#/recap/${kk}`;
   bindSwipe(rt, dir => slideTo(rt, dir, yearMode ? `#/recap/${y + dir}` : go(dir > 0 ? nextK(k) : prevK(k))),
@@ -2350,9 +2350,12 @@ function viewRecurrents(app) {
     const t = todayK();
     const on = all.filter(([, r]) => !r.fin || r.fin >= t).sort((a, b) => a[1].j - b[1].j);
     const off = all.filter(([, r]) => r.fin && r.fin < t);
-    const thisMonth = on.filter(([id, r]) => recActive(r, t) && !((S.months[t] || {}).skip || {})[id]);   // « retiré ce mois-ci » ne compte pas
-    const dep = thisMonth.filter(([, r]) => r.v < 0).reduce((x, [, r]) => x - r.v, 0);
-    const gain = thisMonth.filter(([, r]) => r.v > 0).reduce((x, [, r]) => x + r.v, 0);
+    const today = new Date(), dim = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+    const passed = on.filter(([id, r]) => recActive(r, t) && !((S.months[t] || {}).skip || {})[id] && Math.min(r.j, dim) <= today.getDate());   // « retiré ce mois-ci » ne compte pas
+    const dep = passed.filter(([, r]) => r.v < 0).reduce((x, [, r]) => x - r.v, 0);
+    const gain = passed.filter(([, r]) => r.v > 0).reduce((x, [, r]) => x + r.v, 0);
+    const totDep = on.filter(([, r]) => r.v < 0).reduce((x, [, r]) => x - r.v, 0);   // simple somme des montants de la liste
+    const totGain = on.filter(([, r]) => r.v > 0).reduce((x, [, r]) => x + r.v, 0);
     const line = ([id, r], ended) => {
       const col = accOn() ? accColor(accOf(r)) : AV_COLORS[[...(r.m || '?')].reduce((x, c) => x + c.charCodeAt(0), 0) % AV_COLORS.length];
       return `<button type="button" class="row" data-act="${ended ? 'resume' : 'edit'}" data-id="${esc(id)}"><span class="av" style="background:${col}">${esc((r.m || '?').trim().charAt(0).toUpperCase())}</span>
@@ -2363,14 +2366,26 @@ function viewRecurrents(app) {
     const keepY = $('#recBody .rscroll')?.scrollTop || 0;
     $('#recBody').innerHTML = !all.length
       ? `<div class="card emptycard"><p><b>Aucun récurrent pour le moment.</b></p><p class="cap">Loyer, abonnements, salaire : note-les ici une seule fois et choisis la fréquence. Ils s'ajoutent tout seuls à tes mois.</p><button type="button" class="btn primary" id="recNew2">Ajouter un récurrent</button></div>`
-      : `<div class="card rtot"><div><span class="cap">Ce mois-ci, dépenses</span><b class="neg">${esc(money(dep))}</b></div><div><span class="cap">Revenus</span><b class="pos">${esc(money(gain))}</b></div></div>
+      : `<div class="card rtot"><div class="rth">Total des récurrents</div>
+          <div><span class="cap">Dépenses</span><b class="neg">${esc(money(totDep))}</b></div><div><span class="cap">Revenus</span><b class="pos">${esc(money(totGain))}</b></div>
+          <div class="rpass"><span class="cap">Déjà passés ce mois-ci</span><i class="neg">${esc(money(dep))}</i></div><div class="rpass"><span class="cap">&nbsp;</span><i class="pos">${esc(money(gain))}</i></div></div>
+        <div class="rlab" aria-hidden="true">${deps.length ? 'Dépenses' : gains.length ? 'Revenus' : 'Terminés'}</div>
         <div class="rscroll">
         ${deps.length ? `<div class="secth">Dépenses</div><div class="list">${deps.map(x => line(x, false)).join('')}</div>` : ''}
         ${gains.length ? `<div class="secth">Revenus</div><div class="list">${gains.map(x => line(x, false)).join('')}</div>` : ''}
         ${off.length ? `<div class="secth">Terminés</div><div class="list">${off.map(x => line(x, true)).join('')}</div><p class="hint">Ils restent visibles dans les mois où ils comptaient.</p>` : ''}
         </div>`;
     $('#recNew2')?.addEventListener('click', recAddSheet);
-    const rs = $('#recBody .rscroll'); if (rs) rs.scrollTop = keepY;
+    const rs = $('#recBody .rscroll'); if (rs) {
+      rs.scrollTop = keepY;
+      const lab = $('#recBody .rlab');
+      const upd = () => {   // le titre figé prend le nom de la section qui est arrivée en haut
+        const hs = [...rs.querySelectorAll('.secth')]; let cur = hs[0];
+        for (const h of hs) if (h.offsetTop - rs.offsetTop <= rs.scrollTop + 4) cur = h;
+        if (cur && lab.textContent !== cur.textContent) lab.textContent = cur.textContent;
+      };
+      rs.addEventListener('scroll', upd, { passive: true }); upd();
+    }
   }
   $('#recBody').addEventListener('click', e => {
     const b = e.target.closest('[data-act]'); if (!b) return;

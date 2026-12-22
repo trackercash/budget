@@ -603,7 +603,6 @@ body[data-view="recurrents"]{overflow:hidden;height:100vh;height:100dvh}
 .rview2 #recBody{flex:1;min-height:0;display:flex;flex-direction:column}
 .rview2 #recBody>.card{flex:none}
 .rscroll{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;margin:0 -16px;padding:0 16px calc(var(--dock) + 40px)}
-.rscroll>.secth{position:sticky;top:0;z-index:2;background:var(--bg);margin:0 -16px;padding:22px 32px 7px}
 @media (min-width:960px){.rscroll{padding-bottom:40px}}
 /* roulette du jour du mois */
 input.din{cursor:pointer;caret-color:transparent;font-size:16px}
@@ -612,4 +611,25 @@ input.din{cursor:pointer;caret-color:transparent;font-size:16px}
 .dhint.bad{color:var(--red)}
 .dtype{display:flex;justify-content:center;padding:52px 0}
 .dtype input{width:120px;text-align:center;font-size:34px;font-weight:600;font-variant-numeric:tabular-nums;padding:10px;border-radius:12px;border:0;background:var(--card);color:var(--ink)}
-.rscroll>.secth::after{content:"";position:absolute;left:0;right:0;top:100%;height:10px;background:linear-gradient(var(--bg),transparent);pointer-events:none}
+
+/* Récurrents : encadré des totaux + titre de section figé ; la liste est coupée net à son bord haut */
+.rtot{row-gap:4px}
+.rtot .rth{grid-column:1/-1;font-size:13px;font-weight:600;color:var(--ink2);margin-bottom:4px}
+.rtot .rpass{margin-top:10px;padding-top:10px;border-top:.5px solid var(--sep)}
+.rtot .rpass .cap{white-space:nowrap}
+.rtot .rpass i{display:block;font-style:normal;font-size:15px;font-weight:500;font-variant-numeric:tabular-nums}
+.rlab{flex:none;font-size:13px;color:var(--ink2);padding:22px 16px 7px}
+.rscroll{position:relative;contain:paint}
+.rscroll>.secth:first-child{display:none}
+/* roulettes : on peut glisser sur toute la largeur */
+.tws .wheel{flex:1 1 0}
+.tws .wheel.h:not(:only-child) div{text-align:right;padding-right:18px}
+.tws .wheel.mi div{text-align:left;padding-left:18px}
+.dws .wheel{flex:1 1 auto}
+/* Récap sur téléphone : la page ne bouge jamais ; s'il y a vraiment trop de lignes, seul le contenu défile et s'arrête au-dessus du dock */
+@media (max-width:899px){
+  body[data-view="recap"]{overflow:hidden;height:100vh;height:100dvh}
+  .rview{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;padding-bottom:0}
+  .rview>*{flex:none}
+  .rview>.rsc{flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding-bottom:calc(var(--dock) + 8px)}
+}
