@@ -67,6 +67,7 @@ body[data-view="tableau"] #app,body[data-view="recap"] #app{max-width:720px}
 #tabs button.on{background:var(--fill);color:var(--blue)}
 #tabs svg.ico{width:23px;height:23px}
 @media (max-width:350px){#tabs button{width:68px}}
+#tabs .brand,#tabs .dsk{display:none}
 
 /* ---------- cartes, listes groupées ---------- */
 .card{background:var(--card);border-radius:22px;padding:16px}
@@ -114,6 +115,7 @@ body[data-view="tableau"] #app,body[data-view="recap"] #app{max-width:720px}
 .seg.mini button{padding:6px 10px;flex:none}
 /* puces (choix du compte, Aujourd'hui / Autre date) */
 .seg.accs,.seg.pills{background:none;padding:0;gap:6px;overflow-x:auto;scrollbar-width:none;flex-wrap:nowrap}
+.seg.accs{flex-wrap:wrap;overflow:visible}
 .seg.accs::-webkit-scrollbar,.seg.pills::-webkit-scrollbar{display:none}
 .seg.accs button,.seg.pills button{flex:none;display:flex;align-items:center;gap:6px;padding:7px 12px;border-radius:20px;font-size:14px;color:var(--ink2);box-shadow:none;background:none}
 .seg.accs button.on,.seg.pills button.on{background:var(--fill);color:var(--ink);font-weight:600;box-shadow:none}
@@ -195,6 +197,12 @@ label.star input{width:20px;height:20px;accent-color:var(--blue)}
 .homeview{position:relative;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
 .homeview .amb{position:absolute;inset:0 0 auto 0;height:380px;background:linear-gradient(180deg,var(--amb) 0%,color-mix(in srgb,var(--amb) 55%,var(--bg)) 38%,var(--bg) 100%);pointer-events:none}
 .home-top{position:relative}
+@media (max-width:899px){
+  .home-top{padding-top:calc(var(--safe-t) + 30px)}
+  .homeview .pager{margin-top:18px}
+  .home.p1,.home.p2,.home.accpage{justify-content:space-evenly}
+  .home.p1 .entry{padding:22px 16px 18px;gap:12px}
+}
 .home-top .large{color:#fff}
 .home-top .sub{color:rgba(255,255,255,.85);font-weight:500}
 .home-top .sub .sync{color:rgba(255,255,255,.85)}
@@ -217,6 +225,8 @@ label.star input{width:20px;height:20px;accent-color:var(--blue)}
 .motif-in{display:block;width:100%;border:0;background:var(--fill);border-radius:12px;padding:11px 14px;font-size:17px!important;outline:none;color:var(--ink)}
 .motif-in::placeholder{color:var(--ink2)}
 .when{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.when .seg.pills{overflow:visible;align-items:center;margin:0}
+.flagset{align-items:center}
 .flagset{display:flex;gap:2px}
 .flag.st{padding:7px 9px}
 .entry .other{background:none;padding:0}
@@ -482,5 +492,45 @@ body[data-view="login"] #toast{bottom:calc(var(--safe-b) + 18px)}
 #guide .skip{color:var(--ink2);font-size:15px}
 #guide .next{background:var(--blue);color:#fff;border-radius:12px;padding:9px 18px;font-size:15px;font-weight:600;margin-left:auto}
 
+/* iPhone, appli installée : le haut de l'écran passe sous la barre d'état (heure, batterie en blanc).
+   Hors accueil en thème clair, une fine bande de la couleur d'accueil garde l'heure lisible. */
+html:not(.dark) body:not([data-view="home"]):not([data-view="login"])::before{content:"";position:fixed;top:0;left:0;right:0;height:var(--safe-t);background:var(--amb);z-index:45;pointer-events:none}
+
+/* ---------- ordinateur : menu à gauche, pages en largeur ---------- */
+@media (min-width:900px){
+  :root{--dock:20px}
+  body{padding-left:220px}
+  body[data-view="login"]{padding-left:0}
+  #app,body[data-view="tableau"] #app,body[data-view="recap"] #app{max-width:none;margin:0}
+  #tabs{left:0;top:0;bottom:0;transform:none;width:220px;flex-direction:column;align-items:stretch;gap:2px;padding:calc(var(--safe-t) + 26px) 12px 20px;border-radius:0;box-shadow:none;border-right:.5px solid var(--sep)}
+  #tabs .brand{display:block;font-size:22px;font-weight:700;padding:0 12px 18px}
+  #tabs button,#tabs .dsk{display:flex;flex-direction:row;align-items:center;gap:12px;width:auto;padding:10px 12px;border-radius:10px;font-size:15px;text-align:left}
+  #tabs [data-tab="recherche"]{margin-top:auto}
+  #tabs svg.ico{width:21px;height:21px}
+  .top{padding:calc(var(--safe-t) + 26px) 32px 10px}
+  .homeview{height:auto;min-height:100vh;overflow:visible}
+  .homeview .amb{height:440px}
+  .homeview .banner{margin-inline:32px}
+  .pager{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:20px;overflow:visible;padding:0 32px 40px;margin-top:14px;max-width:1500px}
+  .pg{padding:0;overflow:visible}
+  .dots{display:none}
+  .home .pins{display:block!important}
+  .tview{max-width:1120px;margin:0 auto;padding-bottom:140px}
+  .stick .top,.stick .bar2{padding-inline:24px}
+  .cells .op{flex:0 0 150px}
+  .lv{padding:0 24px}
+  .monthsum{padding:6px 24px 0}
+  #mbar{left:calc(50% + 110px);width:min(900px,calc(100% - 268px));bottom:18px}
+  #fade{left:220px;height:110px}
+  #toast{left:calc(50% + 110px);bottom:96px}
+  body[data-view="tableau"] #toast{bottom:150px}
+  .rview{max-width:1120px;margin:0 auto}
+  .rview .bar2{display:none}
+  .rin{padding:0 24px}
+  .rcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+  .rcols>section>.secth:first-child{margin:4px 16px 8px;font-size:15px;font-weight:600;color:var(--ink)}
+  .scr{max-width:720px;margin:0 auto;padding-bottom:60px}
+  html:not(.dark) body:not([data-view="home"]):not([data-view="login"])::before{display:none}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{#tabs,#mbar,#fade,.stick .acts{display:none}}

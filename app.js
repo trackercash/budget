@@ -537,6 +537,7 @@ function fitSheet() {
 }
 // même principe pour chaque page de l'accueil
 function fitPages() {
+  if (isDesk()) { $$('#pager > .pg > *').forEach(m => { m.style.zoom = 1; m.style.minHeight = ''; m.classList.remove('tight'); }); return; }
   $$('#pager > .pg').forEach(pg => {
     const m = pg.firstElementChild; if (!m) return;
     m.style.zoom = 1; m.style.minHeight = ''; m.classList.remove('tight');
@@ -549,7 +550,7 @@ function fitPages() {
   });
 }
 let fitT;
-window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { fitPages(); fitSheet(); fitRecap(); }, 120); });
+window.addEventListener('resize', () => { clearTimeout(fitT); fitT = setTimeout(() => { if (window.__desk !== isDesk()) { window.__desk = isDesk(); if (S.ready && current.view !== 'login' && $('#sheet').hidden) return route(); } fitPages(); fitSheet(); fitRecap(); }, 120); });
 function closeSheet() {
   const s = $('#sheet'); s.hidden = true; s.innerHTML = '';
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // referme le clavier
@@ -685,6 +686,8 @@ Object.assign(ICON, {
 });
 
 /* ---------- barre d'onglets flottante (Accueil, Tableau, Récap, Récurrents) ---------- */
+const isDesk = () => window.matchMedia('(min-width: 900px)').matches;
+window.__desk = isDesk();
 const TABS = [['', 'Accueil', 'home'], ['tableau', 'Tableau', 'table'], ['recap', 'Récap', 'chart'], ['recurrents', 'Récurrents', 'repeat']];
 const lastK = () => { const k = sessionStorage.getItem('budget-k'); return /^\d{4}-\d{2}$/.test(k || '') ? k : todayK(); };
 const setLastK = k => sessionStorage.setItem('budget-k', k);
@@ -693,7 +696,7 @@ function renderTabs(view) {
   if (!nav) { nav = document.createElement('nav'); nav.id = 'tabs'; document.body.append(nav); }
   const show = view !== 'login' && S.ready;
   nav.hidden = !show; if (!show) return;
-  nav.innerHTML = TABS.map(([v, l, i]) => `<button type="button" data-tab="${v}" class="${(view || '') === v ? 'on' : ''}">${ICON[i]}<span>${l}</span></button>`).join('');
+  nav.innerHTML = `<div class="brand">Mon budget</div>` + TABS.concat([['recherche', 'Rechercher', 'search', 1], ['reglages', 'Réglages', 'gear', 1]]).map(([v, l, i, x]) => `<button type="button" data-tab="${v}" class="${(view || '') === v ? 'on' : ''} ${x ? 'dsk' : ''}">${ICON[i]}<span>${l}</span></button>`).join('');
 }
 document.addEventListener('click', e => {
   const b = e.target.closest('#tabs [data-tab]'); if (!b) return;
@@ -1249,13 +1252,14 @@ function viewTable(app, arg) {
       tw.innerHTML = rows;
       // pastille « +N » : elle compte ce qui reste caché à droite, et disparaît au bout de la ligne
       $$('.cw.hasmore', tw).forEach(cw => {
-        const c = $('.cells', cw), nx = $('.nx', cw), n = $$('.op', c).length;
+        const c = $('.cells', cw), nx = $('.nx', cw), ops = $$('.op', c);
         const upd = () => {
-          const w = c.clientWidth / 3 || 1;
-          const hidden = Math.max(0, n - Math.round((c.scrollLeft + c.clientWidth) / w));
+          const right = c.getBoundingClientRect().right - 4;
+          const hidden = ops.filter(o => o.getBoundingClientRect().right > right).length;
           cw.classList.toggle('hasmore', hidden > 0);
           nx.firstChild.textContent = '+' + hidden;
         };
+        upd();
         c.addEventListener('scroll', upd, { passive: true });
         nx.addEventListener('click', e => { e.stopPropagation(); c.scrollBy({ left: c.clientWidth, behavior: 'smooth' }); });
       });
@@ -1621,7 +1625,7 @@ function viewRecap(app, arg) {
   });
   const row = (label, val, opts = {}) => `<${opts.btn ? `button type="button" ${opts.btn}` : 'div'} class="row"><span class="in"><span class="tx"><b>${label}</b>${opts.sub ? `<span>${opts.sub}</span>` : ''}</span><span class="val ${opts.c || ''}">${val}</span>${opts.btn ? `<span class="chev">${ICON.chevR}</span>` : ''}</span></${opts.btn ? 'button' : 'div'}>`;
 
-  function drawMonth() {
+  function drawMonth(el = $('#rc')) {
     const list = monthOps(k);
     const t = totalsOf(list), rc = recTotals(list), cu = cumulBefore(k);
     const isStart = k === (S.profile.debut || '2027-01');
@@ -1630,7 +1634,7 @@ function viewRecap(app, arg) {
     const tp = totalsOf(list, true);
     const finP = cu.esp + cu.cb + tp.all.diff;
     const ON = accOn();
-    $('#rc').innerHTML = `<div class="card rc">
+    el.innerHTML = `<div class="card rc">
         <div class="cap">Différence du mois</div><div class="big ${cls(t.all.diff)}">${esc(money(t.all.diff))}</div>
         <div class="pg2"><div><span class="cap">Pertes</span><b class="neg">${esc(money(t.all.dep))}</b></div><div><span class="cap">Gains</span><b class="pos">${esc(money(t.all.gain))}</b></div></div>
       </div>
@@ -1646,10 +1650,10 @@ function viewRecap(app, arg) {
         ${t.vir ? row('Virements', esc(money(t.vir)), { sub: 'entre deux comptes' }) : ''}
       </div>
       <div class="pills"><a class="pill" href="#/tableau/${k}">${ICON.table}Voir le tableau</a></div>`;
-    $('#rc [data-kp]')?.addEventListener('click', () => accDetailSheet(k, 'all'));
+    el.querySelector('[data-kp]')?.addEventListener('click', () => accDetailSheet(k, 'all'));
   }
 
-  function drawYear() {
+  function drawYear(el = $('#rc')) {
     const debut = S.profile.debut || '2027-01';
     const tot = { esp: { dep: 0, gain: 0, diff: 0 }, cb: { dep: 0, gain: 0, diff: 0 }, all: { dep: 0, gain: 0, diff: 0 }, ret: 0, depot: 0 };
     const months = [];
@@ -1672,7 +1676,7 @@ function viewRecap(app, arg) {
       const st = cumulBefore(firstK), start = st.esp + st.cb;
       if (start || diffP !== tot.all.diff) explain = `<p class="hint">Solde ${y === Number(todayK().slice(0, 4)) ? 'à ce jour' : 'en fin d\'année'} = argent du départ ${esc(money(start))} ${diffP >= 0 ? '+' : '−'} ${esc(money(Math.abs(diffP)))} ${diffP >= 0 ? 'gagnés' : 'dépensés en plus'}${diffP !== tot.all.diff ? ' (la différence de l\'année compte aussi les mois à venir déjà remplis)' : ''}.</p>`;
     }
-    $('#rc').innerHTML = `<div class="card rc">
+    el.innerHTML = `<div class="card rc">
         <div class="cap">Épargné en ${y}</div><div class="big ${cls(tot.all.diff)}">${esc(money(tot.all.diff))}</div>
         <div class="legend"><span><i class="dot" style="background:var(--green)"></i>Gains ${esc(money(tot.all.gain))}</span><span><i class="dot" style="background:var(--red)"></i>Pertes ${esc(money(tot.all.dep))}</span></div>
         <${accOn() ? 'button type="button" data-kp="all"' : 'div'} class="pg2"><div><span class="cap">Solde</span><b class="${cls(lf.esp + lf.cb)}">${esc(money(lf.esp + lf.cb))}</b></div><div><span class="cap">Espèces · compte</span><b class="sm">${esc(money(lf.esp))} · ${esc(money(lf.cb))}</b></div></${accOn() ? 'button' : 'div'}>
@@ -1682,11 +1686,19 @@ function viewRecap(app, arg) {
         <span class="yb"><i style="width:${t.all.gain / mx * 100}%;background:var(--green)"></i><i style="width:${t.all.dep / mx * 100}%;background:var(--red)"></i></span>
         <span class="val ${t.all.gain || t.all.dep ? cls(t.all.diff) : 'z'}">${t.all.gain || t.all.dep ? esc(signed(t.all.diff)) : '—'}</span></span></button>`).join('')}</div>
       <div class="pills"><button type="button" class="pill" id="xlsBtn">${ICON.down}Exporter ${y} en Excel</button></div>`;
-    $$('#rc [data-k]').forEach(b => b.addEventListener('click', () => { location.hash = `#/recap/${b.dataset.k}`; }));
+    $$('[data-k]', el).forEach(b => b.addEventListener('click', () => { location.hash = `#/recap/${b.dataset.k}`; }));
     $('#xlsBtn').addEventListener('click', exportBtn(y));
-    $('#rc [data-kp]')?.addEventListener('click', () => accDetailSheet(lastKk || prevK(mkey(y, 1)), 'all'));
+    el.querySelector('[data-kp]')?.addEventListener('click', () => accDetailSheet(lastKk || prevK(mkey(y, 1)), 'all'));
   }
-  function draw() { yearMode ? drawYear() : drawMonth(); fitRecap(); }
+  function draw() {
+    if (isDesk()) {
+      const rc = $('#rc'); rc.style.zoom = 1;
+      rc.innerHTML = `<div class="rcols"><section><div class="secth">${esc(MOIS[m - 1])} ${y}</div><div id="rcM"></div></section><section><div class="secth">Année ${y}</div><div id="rcY"></div></section></div>`;
+      drawMonth($('#rcM')); drawYear($('#rcY'));
+      return;
+    }
+    yearMode ? drawYear() : drawMonth(); fitRecap();
+  }
   draw();
   setTimeout(fitRecap, 60);
   return draw;
@@ -1694,6 +1706,7 @@ function viewRecap(app, arg) {
 // le récap tient dans l'écran sans défiler : on le réduit un peu si besoin (jamais sous 74 %)
 function fitRecap() {
   const el = $('#rc'); if (!el) return;
+  if (isDesk()) { el.style.zoom = 1; return; }
   el.style.zoom = 1;
   const tabs = $('#tabs');
   const bottom = tabs && !tabs.hidden ? tabs.getBoundingClientRect().top - 22 : window.innerHeight - 16;
@@ -2346,7 +2359,7 @@ const GUIDE = [
   { hash: '#/', sel: '#dots', text: "Glisse vers la gauche pour voir tes paiements à venir, tes repères du mois et tes comptes. Marque un paiement comme prévu : il reste en jaune et ne compte pas tant que tu ne l'as pas confirmé. Touche l'étoile pour épingler les plus importants." },
   { hash: '#/', sel: '#tabs [data-tab="recurrents"]', text: 'Loyer, abonnements, salaire : note-les ici une seule fois et choisis la fréquence. Ils s\'ajoutent tout seuls à tes mois.' },
   { hash: '#/reglages', sel: '#accRow', text: 'Active cette option pour suivre chaque compte séparément : compte courant, livrets, espèces. Entre tes vrais soldes de départ.' },
-  { hash: () => `#/tableau/${todayK()}`, sel: '#mt', text: 'Retrouve ici ton mois, jour par jour. Touche une case pour la modifier. Tes totaux restent affichés en bas.', text2: 'Glisse le nom du mois pour en changer, ou touche-le pour choisir.' }
+  { hash: () => `#/tableau/${todayK()}`, sel: '#mt', anchor: '.stick', text: 'Retrouve ici ton mois, jour par jour. Touche une case pour la modifier. Tes totaux restent affichés en bas.', text2: 'Glisse le nom du mois pour en changer, ou touche-le pour choisir.' }
 ];
 const guideKey = () => `budget-guide:${S.user?.uid || 'local'}`;
 function maybeGuide() {
@@ -2370,7 +2383,12 @@ function startGuide(manual) {
     hole.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px`;
     const bh = bub.offsetHeight, vh = window.innerHeight, w = Math.min(360, window.innerWidth - 32);
     const left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left + r.width / 2 - w / 2));
-    let top = r.bottom + 14;
+    const an = (st.anchor && $(st.anchor) || el).getBoundingClientRect();
+    if (isDesk() && r.right + w + 32 < window.innerWidth && r.left < 260) {   // cible dans le menu de gauche : bulle à sa droite
+      bub.style.cssText = `left:${r.right + 18}px;top:${Math.max(16, Math.min(vh - bh - 16, r.top + r.height / 2 - bh / 2))}px;width:${w}px`;
+      return;
+    }
+    let top = an.bottom + 12;
     if (top + bh > vh - 16) top = Math.max(16, r.top - bh - 14);
     if (top + bh > vh - 16 || (top < r.bottom && top + bh > r.top)) top = Math.max(16, Math.min(vh - bh - 16, r.top + 20));
     bub.style.cssText = `left:${left}px;top:${top}px;width:${w}px`;
