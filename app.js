@@ -528,8 +528,55 @@ function openSheet(html, mount) {
   $$('[data-close]', s).forEach(b => b.addEventListener('click', closeSheet));
   mount && mount($('.panel', s));
   const pn = $('.panel', s);
+  dragToClose(pn, $('.backdrop', s), sheetDirty, closeSheet, s);
   fitSheet();
   pn.addEventListener('click', () => setTimeout(fitSheet, 0));
+}
+// quelque chose a-t-il été tapé ou changé dans la fenêtre ?
+function sheetDirty(pn) {
+  return [...pn.querySelectorAll('input,textarea,select')].some(i => i.type === 'checkbox' || i.type === 'radio' ? i.checked !== i.defaultChecked
+    : i.tagName === 'SELECT' ? [...i.options].some(o => o.selected !== o.defaultSelected) : i.type !== 'hidden' && i.type !== 'file' && i.value !== i.defaultValue);
+}
+// comme sur l'iPhone : on tire la fenêtre vers le bas (par la barre, le titre, ou partout quand elle est en haut) pour la fermer
+function dragToClose(pn, bd, dirty, close, host) {
+  let y0 = null, x0 = 0, t0 = 0, dy = 0, on = false;
+  const base = () => window.matchMedia('(min-width:700px)').matches && host.id === 'sheet' ? 'translateX(-50%) ' : '';
+  const back = () => { pn.style.transition = 'transform .25s cubic-bezier(.2,.8,.2,1)'; pn.style.transform = ''; if (bd) { bd.style.transition = 'opacity .25s'; bd.style.opacity = ''; } };
+  pn.addEventListener('touchstart', e => {
+    const t = e.target, top = pn.getBoundingClientRect().top, ty = e.touches[0].clientY;
+    const onBar = ty - top < 64 && !t.closest('button,a,input,select,textarea');
+    const anywhere = pn.scrollTop <= 0 && !t.closest('input,textarea,select,.wheel,.wheels,.seg.accs,.cells,.mp-btn,[contenteditable]');
+    if (!onBar && !anywhere) { y0 = null; return; }
+    y0 = ty; x0 = e.touches[0].clientX; t0 = Date.now(); dy = 0; on = false;
+  }, { passive: true });
+  pn.addEventListener('touchmove', e => {
+    if (y0 === null) return;
+    const d = e.touches[0].clientY - y0, dx = e.touches[0].clientX - x0;
+    if (!on) { if (Math.abs(d) < 8 && Math.abs(dx) < 8) return; if (d <= 0 || Math.abs(dx) > Math.abs(d)) { y0 = null; return; } on = true; }
+    dy = Math.max(0, d);
+    pn.style.transition = 'none'; pn.style.transform = `${base()}translateY(${dy}px)`;
+    if (bd) { bd.style.transition = 'none'; bd.style.opacity = String(Math.max(0, 1 - dy / 400)); }
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
+  const end = () => {
+    if (y0 === null) return; y0 = null; if (!on) return;
+    const v = dy / Math.max(1, Date.now() - t0);
+    if (dy > 120 || (dy > 40 && v > 0.5)) {
+      if (dirty && dirty(pn)) { back(); askDiscard(host, close); return; }
+      pn.style.transition = 'transform .2s ease-in'; pn.style.transform = `${base()}translateY(110%)`; if (bd) { bd.style.transition = 'opacity .2s'; bd.style.opacity = '0'; }
+      setTimeout(close, 190);
+    } else back();
+  };
+  pn.addEventListener('touchend', end); pn.addEventListener('touchcancel', () => { if (y0 !== null && on) back(); y0 = null; });
+}
+// petite question avant de perdre ce qui a été tapé
+function askDiscard(host, close) {
+  if (host.querySelector('.discard')) return;
+  const d = document.createElement('div'); d.className = 'discard';
+  d.innerHTML = `<div class="dbox" role="alertdialog" aria-label="Abandonner ?"><b>Abandonner ?</b><p>Ce que tu as tapé ne sera pas enregistré.</p><button type="button" class="btn danger" data-yes>Abandonner</button><button type="button" class="btn" data-no>Continuer</button></div>`;
+  host.append(d);
+  d.querySelector('[data-yes]').addEventListener('click', () => { d.remove(); close(); });
+  d.querySelector('[data-no]').addEventListener('click', () => d.remove());
 }
 // réduit légèrement la fenêtre si elle dépasse la hauteur de l'écran : jamais besoin de la faire défiler
 function fitSheet() {
@@ -623,8 +670,7 @@ function mpHtml(id, value, min = '', max = '') {
 function mpOpen(mp) {
   const inp = $('input', mp), min = mp.dataset.min || '', max = mp.dataset.max || '';
   const [y0, m0] = kParts(inp.value || todayK());
-  const lo = Math.min(y0, Number(todayK().slice(0, 4)), Number((S.profile.debut || todayK()).slice(0, 4))) - 3;
-  const ys = []; for (let yy = lo; yy <= Math.max(y0, Number(todayK().slice(0, 4))) + 4; yy++) ys.push(yy);
+  const ys = []; for (let yy = Math.min(2000, y0); yy <= Math.max(2100, y0); yy++) ys.push(yy);
   const ov = document.createElement('div'); ov.id = 'mpov';
   ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true"><div class="grab"></div>
     <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>Choisir un mois</h2><button type="button" class="rt" data-ok>OK</button></div>
@@ -646,6 +692,7 @@ function mpOpen(mp) {
     w.addEventListener('click', e => { const d = e.target.closest('[data-i]'); if (d) w.scrollTo({ top: [...w.children].indexOf(d) * 44, behavior: 'smooth' }); });
   });
   const close = () => ov.remove();
+  dragToClose($('.panel', ov), $('.backdrop', ov), null, close, ov);
   $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
   ok.addEventListener('click', () => {
     const k = cur(); if (ok.disabled) return;
@@ -749,24 +796,31 @@ function topBar(title, opts = {}) {
 }
 
 /* ---------- titre de mois : glisser = suivant / précédent, toucher = roulette ---------- */
-function bindSwipe(el, slide, tap) {
+function bindSwipe(el, slide, tap, zone = el) {
   const name = () => el.querySelector('.large');
-  let x0 = null, y0 = 0, moved = false, swiped = 0;
-  el.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; moved = false; }, { passive: true });
-  el.addEventListener('touchmove', e => {
+  let x0 = null, y0 = 0, t0 = 0, moved = false, swiped = 0;
+  const reset = () => { const n = name(); if (!n) return; n.style.transition = ''; n.style.transform = ''; n.style.opacity = ''; };
+  zone.addEventListener('touchstart', e => {
+    // dans la zone élargie, les boutons, champs et listes qui se glissent gardent leur geste
+    if (!el.contains(e.target) && e.target.closest('button,a,input,select,textarea,.seg,.vseg,.pop')) { x0 = null; return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); moved = false;
+  }, { passive: true });
+  zone.addEventListener('touchmove', e => {
     if (x0 === null) return;
     const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0;
     if (!moved && Math.abs(dy) > Math.abs(dx)) return;
-    if (Math.abs(dx) > 8) { moved = true; const n = name(); n.style.transition = 'none'; n.style.transform = `translateX(${dx * .6}px)`; n.style.opacity = 1 - Math.min(.7, Math.abs(dx) / 200); }
+    if (Math.abs(dx) > 6) { moved = true; const n = name(); n.style.transition = 'none'; n.style.transform = `translateX(${dx * .6}px)`; n.style.opacity = 1 - Math.min(.7, Math.abs(dx) / 200); }
   }, { passive: true });
-  el.addEventListener('touchend', e => {
+  zone.addEventListener('touchend', e => {
     if (x0 === null) return;
-    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0, dt = Math.max(1, Date.now() - t0); x0 = null;
+    const horiz = Math.abs(dx) > Math.abs(dy) * 1.2;
+    const fast = Math.abs(dx) > 24 && Math.abs(dx) / dt > 0.3;   // petit geste rapide
     const n = name(); n.style.transition = '';
-    if (moved && Math.abs(dx) > 50) slide(dx < 0 ? 1 : -1);
-    else { n.style.transform = ''; n.style.opacity = ''; }
-    if (moved) swiped = Date.now();
+    if (horiz && (Math.abs(dx) > 50 || fast)) { slide(dx < 0 ? 1 : -1); swiped = Date.now(); }
+    else { reset(); if (moved) swiped = Date.now(); }
   });
+  zone.addEventListener('touchcancel', () => { x0 = null; reset(); });
   el.addEventListener('click', () => { if (Date.now() - swiped > 450) tap(); });
   el.addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tap(); }
@@ -789,8 +843,7 @@ function slideIn(el) {
 // roulette façon iPhone : mois + année (ou année seule)
 function wheelSheet(k, yearOnly, done) {
   const [y0, m0] = kParts(k);
-  const debutY = Number((S.profile.debut || todayK()).slice(0, 4));
-  const ys = []; for (let yy = Math.min(debutY, y0) - 2; yy <= Math.max(Number(todayK().slice(0, 4)), y0) + 3; yy++) ys.push(yy);
+  const ys = []; for (let yy = Math.min(2000, y0); yy <= Math.max(2100, y0); yy++) ys.push(yy);   // de 2000 à 2100, ouverte sur l'année affichée
   openSheet(`<div class="sbar"><button type="button" class="l" data-close>Annuler</button><h2>${yearOnly ? 'Choisir une année' : 'Choisir un mois'}</h2><button type="button" class="rt" id="wok">OK</button></div>
     <div class="wheels">${yearOnly ? '' : `<div class="wheel m" id="wm">${MOIS.map((n, i) => `<div data-i="${i + 1}">${n}</div>`).join('')}</div>`}<div class="wheel" id="wy">${ys.map(v => `<div data-i="${v}">${v}</div>`).join('')}</div></div>`, p => {
     const wm = $('#wm', p), wy = $('#wy', p);
@@ -823,7 +876,8 @@ function route() {
   const fn = views[view] || viewHome;
   document.body.dataset.view = views[view] ? view || 'home' : 'home';
   current = { view, update: fn(app, arg) || null };
-  window.scrollTo(0, 0);
+  if (!S.keepScroll) window.scrollTo(0, 0);
+  S.keepScroll = false;
   renderTabs(view === 'depart' ? 'reglages' : views[view] ? view : '');
   refreshSync(); refreshHist();
   setTimeout(maybeGuide, 600);
@@ -1222,7 +1276,21 @@ function viewTable(app, arg) {
     <div id="fade"></div>
     <div id="mbar"></div></div>`;
   const mt = $('#mt');
-  bindSwipe(mt, dir => slideTo(mt, dir, `#/tableau/${dir > 0 ? nextK(k) : prevK(k)}`), () => wheelSheet(k, false, nk => { if (nk !== k) location.hash = `#/tableau/${nk}`; }));
+  // en changeant de mois, on reste au même endroit : même jour, ou le total du mois si on y était
+  const keepPlace = () => {
+    const top = $('.stick').getBoundingClientRect().bottom;
+    let a = null;
+    if (window.scrollY < 4) a = null;
+    else if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4) a = { end: 1 };
+    else {
+      const ms = $('#msum'), r = [...$$('#tw [data-d]')].find(x => x.getBoundingClientRect().bottom > top + 1);
+      if (!r || (ms && ms.getBoundingClientRect().top <= top + 1)) a = { sum: ms ? ms.getBoundingClientRect().top - top : 0 };
+      else a = { d: Number(r.dataset.d), off: r.getBoundingClientRect().top - top };
+    }
+    if (a) sessionStorage.setItem('budget-place', JSON.stringify(a)); else sessionStorage.removeItem('budget-place');
+  };
+  const goK = nk => { keepPlace(); location.hash = `#/tableau/${nk}`; };
+  bindSwipe(mt, dir => { keepPlace(); slideTo(mt, dir, `#/tableau/${dir > 0 ? nextK(k) : prevK(k)}`); }, () => wheelSheet(k, false, nk => { if (nk !== k) goK(nk); }), $('.stick'));
   slideIn(mt);
   $('#fabAdd').addEventListener('click', () => { const t0 = now(); opSheet({ k, day: k === todayK() ? t0.getDate() : 1 }); });
   $('#vue').addEventListener('click', e => {
@@ -1414,6 +1482,21 @@ function viewTable(app, arg) {
   }
   draw();
   if (sessionStorage.getItem('budget-today')) { sessionStorage.removeItem('budget-today'); setTimeout(scrollToToday, 60); }
+  else if (sessionStorage.getItem('budget-place')) {
+    let a = null; try { a = JSON.parse(sessionStorage.getItem('budget-place')); } catch (e) { /* ignore */ }
+    sessionStorage.removeItem('budget-place');
+    const place = () => {
+      if (!a) return;
+      const top = $('.stick').getBoundingClientRect().bottom;
+      if (a.end) return window.scrollTo(0, document.documentElement.scrollHeight);
+      if (a.sum != null) { const ms = $('#msum'); if (ms) window.scrollTo(0, window.scrollY + ms.getBoundingClientRect().top - top - a.sum); return; }
+      const d = Math.min(a.d, daysIn(y, m));
+      let r = rowOf(d);
+      if (!r) { const all = $$('#tw [data-d]'); r = all.reduce((best, x) => !best || Math.abs(Number(x.dataset.d) - d) < Math.abs(Number(best.dataset.d) - d) ? x : best, null); }   // vue Liste : le jour le plus proche
+      if (r) window.scrollTo(0, window.scrollY + r.getBoundingClientRect().top - top - (r.dataset.d == d ? a.off : 0));
+    };
+    S.keepScroll = true; place(); requestAnimationFrame(place);
+  }
   const focus = sessionStorage.getItem('budget-focus');
   if (focus) {
     sessionStorage.removeItem('budget-focus');
@@ -1654,7 +1737,7 @@ function viewRecap(app, arg) {
   const rt = $('#rt');
   const go = kk => yearMode ? `#/recap/${kk.slice(0, 4)}` : `#/recap/${kk}`;
   bindSwipe(rt, dir => slideTo(rt, dir, yearMode ? `#/recap/${y + dir}` : go(dir > 0 ? nextK(k) : prevK(k))),
-    () => wheelSheet(k, yearMode, nk => { const h = go(nk); if (h !== location.hash) location.hash = h; }));
+    () => wheelSheet(k, yearMode, nk => { const h = go(nk); if (h !== location.hash) location.hash = h; }), rt.closest('header'));
   slideIn(rt);
   $('#rseg').addEventListener('click', e => {
     const b = e.target.closest('[data-r]'); if (!b) return;

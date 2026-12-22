@@ -554,3 +554,10 @@ html,body{overscroll-behavior-y:none}
 .depart .row.tot b{font-size:17px}
 .depart .hint{margin-top:9px}
 .hint.bad{color:var(--red)}
+
+/* fermer une fenêtre en la tirant vers le bas : question avant de perdre ce qui a été tapé */
+.discard{position:absolute;inset:0;z-index:5;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.25);animation:fadein .15s}
+.discard .dbox{width:min(420px,calc(100% - 24px));margin-bottom:calc(14px + var(--safe-b));background:var(--card);border-radius:18px;padding:16px;display:grid;gap:8px;text-align:center;box-shadow:0 10px 34px rgba(0,0,0,.3)}
+.discard .dbox b{font-size:17px}
+.discard .dbox p{margin:0 0 6px;color:var(--ink2);font-size:14px}
+#sheet .panel,#mpov .panel{touch-action:pan-y}
