@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.30';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.31';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -86,6 +86,9 @@ function parseBar(text) {
    ========================================================= */
 const DEFAULT_PROFILE = () => ({ soldeEsp: 0, soldeCpt: 0, debut: '2027-01', recurrents: {} });
 const S = { months: {}, profile: DEFAULT_PROFILE(), user: null, mode: 'local', ready: false, online: navigator.onLine, pending: false };
+// S.pKnown : le profil vient du serveur (ou existe déjà sur l'appareil) — tant que ce n'est pas le cas, on ne crée rien.
+// S.newUser : personne qui vient de s'inscrire (aucun profil sur le serveur) : son départ = le mois de l'inscription.
+// Un profil existant sans « debut » enregistré garde le repli '2027-01' : ses chiffres ne changent pas.
 let store = null;
 
 function deepMerge(target, patch) {
@@ -107,9 +110,12 @@ function localStore() {
   try { data = JSON.parse(localStorage.getItem(KEY)) || data; } catch (e) { /* stockage indisponible */ }
   if (window.BUDGET_DEMO && !data.profile.debut) data = demoData();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(data)); return true; } catch (e) { return false; } };
+  if (!Object.keys(data.profile || {}).length && !Object.keys(data.months || {}).length) S.newUser = true;
   const publish = () => {
     S.months = data.months;
     S.profile = Object.assign(DEFAULT_PROFILE(), data.profile);
+    S.pKnown = true;
+    if (S.newUser && !data.profile.debut) S.profile.debut = todayK();
     S.ready = true;
     onData();
   };
@@ -249,8 +255,9 @@ async function firebaseStore() {
       authM.getRedirectResult(auth).catch(e => console.warn(e));
       authM.onAuthStateChanged(auth, user => {
         unsub.forEach(u => u()); unsub = [];
-        S.user = user; S.months = {}; S.profile = DEFAULT_PROFILE(); S.ready = false;
+        S.user = user; S.months = {}; S.profile = DEFAULT_PROFILE(); S.ready = false; S.pKnown = false; S.newUser = false;
         if (!user) { renderLogin(); return; }
+        if (!isStandalone()) localStorage.setItem('budget-install-skip', '1');   // déjà connecté dans le navigateur : la page d'installation ne s'impose plus
         let gotP = false, gotM = false, pendP = false, pendM = false, lastP = null;
         const check = () => { if (gotP && gotM) { S.ready = true; onData(); setTimeout(replay, 300); } };
         // hasPendingWrites = des changements faits sur l'appareil ne sont pas encore arrivés sur le serveur
@@ -259,10 +266,14 @@ async function firebaseStore() {
         unsub.push(fsM.onSnapshot(fsM.doc(db, 'users', user.uid), MD, snap => {
           tick.p++;
           pendP = snap.metadata.hasPendingWrites; sync();
+          // pas de profil sur le serveur (réponse du serveur, pas du cache) : quelqu'un qui vient de s'inscrire
+          if (!snap.exists() && !snap.metadata.fromCache && !S.newUser) { S.newUser = true; lastP = null; }
+          if ((snap.exists() || !snap.metadata.fromCache) && !S.pKnown) { S.pKnown = true; lastP = null; }
           const raw = JSON.stringify(snap.exists() ? snap.data() : {});
           if (gotP && raw === lastP) return;   // seul l'état de synchro a changé : pas besoin de tout redessiner
           lastP = raw;
           S.profile = Object.assign(DEFAULT_PROFILE(), snap.exists() ? snap.data() : {});
+          if (S.newUser && !(snap.exists() && snap.data().debut)) S.profile.debut = todayK();
           gotP = true; S.ready ? onData() : check();
         }, fail));
         unsub.push(fsM.onSnapshot(fsM.collection(db, 'users', user.uid, 'mois'), MD, snap => {
@@ -390,6 +401,18 @@ function cumulBefore(k) {
   for (let m = debut; m < k; m = nextK(m)) { const t = totalsOf(monthOps(m)); esp += t.esp.diff + t.add.esp; cb += t.cb.diff + t.add.cb; }
   return { esp, cb };
 }
+
+// un montant trop long pour sa case : la police se réduit un peu, il n'est jamais coupé
+function fitNums(root) {
+  $$('.chartcard .three b, .tiles .tile .big', root).forEach(el => {
+    el.style.fontSize = '';
+    if (!el.clientWidth) return;
+    let fs = parseFloat(getComputedStyle(el).fontSize);
+    const min = fs * 0.6;
+    while (el.scrollWidth > el.clientWidth + 0.5 && fs > min) { fs -= 1; el.style.fontSize = fs + 'px'; }
+  });
+}
+window.addEventListener('resize', () => { const el = $('#infoPage'); if (el) requestAnimationFrame(() => fitNums(el)); });
 
 /* ---------- typographie : espace insécable avant : ; ! ? € % » et après « (rien ne se retrouve seul à la ligne) ---------- */
 const NBSP_TEST = / [:;!?€%»]|« /, NBSP_RE = / ([:;!?€%»])|(«) /g;
@@ -556,10 +579,13 @@ function saveComptes(patch, extra = {}) {
 // Identifiants fixes : si deux appareils les créent en même temps, ils écrivent la même chose (pas de doublon).
 // Hors historique : ↶ ne peut pas les enlever.
 function ensureBase() {
-  if (!S.ready || accList().length || ensureBase.busy || !store?.applyRaw) return;
+  if (!S.ready || !S.pKnown || accList().length || ensureBase.busy || !store?.applyRaw) return;
   ensureBase.busy = true;
   const c = { 'base-cb': { n: 'Compte courant', e: false, v: S.profile.soldeCpt || 0, o: 0, d: true, c: 0 }, 'base-esp': { n: 'Espèces', e: true, v: S.profile.soldeEsp || 0, o: 1, d: true, c: 3 } };
-  Promise.resolve(store.applyRaw('p', null, { comptes: c })).catch(() => {}).finally(() => { ensureBase.busy = false; });
+  const patch = { comptes: c };
+  // quelqu'un qui vient de s'inscrire : son départ = ce mois-ci, et l'écran « Combien as-tu aujourd'hui ? » l'attend (_opt.ob)
+  if (S.newUser) { patch.debut = S.profile.debut || todayK(); c._opt = { ob: 1 }; }
+  Promise.resolve(store.applyRaw('p', null, patch)).catch(() => {}).finally(() => { ensureBase.busy = false; });
 }
 // un compte sert-il déjà quelque part ? (alors on ne peut ni le supprimer ni changer son type)
 function accUsed(id) {
@@ -1414,6 +1440,7 @@ function route() {
 function onData() {
   if (!S.ready) return;
   ensureBase();
+  setTimeout(maybeOnboard, 0);
   if (current.view === null || current.view === 'login' || !$('#app [data-view]')) route();
   else { current.update && current.update(); requestAnimationFrame(() => animNums(false)); }
   refreshBell();
@@ -1613,7 +1640,7 @@ function drawInfoPage() {
   const days = Array.from({ length: nd }, (_, i) => totalsOf(list.filter(o => o.j === i + 1)).all);
   const mx = Math.max(1, ...days.map(x => Math.max(x.dep, x.gain)));
   const bh = v => v ? Math.max(2, v / mx * 100) : 0;
-  const eur0 = c => money(Math.round(c / 100) * 100).replace(/,00\s?€/, ' €');
+  const eur0 = c => money(c);   // les centimes, comme sur la page des comptes
   let cmp = '<div class="big">—</div><div class="cap">pas de mois précédent</div>', cmpTitle = 'Vs mois dernier';
   if (lastM) {
     cmpTitle = `Vs ${MOIS[pm - 1].toLowerCase()}`;
@@ -1638,6 +1665,7 @@ function drawInfoPage() {
     <section class="upc soon" id="upcSoon"></section>`;
   if (holdPage(el, drawInfoPage) || el.__html === html) return;
   el.__html = html; el.innerHTML = html;
+  fitNums(el);
   drawUpcoming($('#upcSoon'), 'soon');
   $('#chart', el).addEventListener('click', e => {
     const b = e.target.closest('.cd'); if (!b) return;
@@ -3136,9 +3164,7 @@ function viewSettings(app, arg) {
   $('#logout')?.addEventListener('click', () => store.signOut());
   $('#xlsGo').addEventListener('click', exportSheet);
   $('#guideAgain').addEventListener('click', () => startGuide(true));
-  $('#installBtn').addEventListener('click', () => openSheet(`<div class="sbar"><span></span><h2>Installer l'appli</h2><button type="button" class="rt" data-close>OK</button></div>
-    <div class="list"><div class="row"><span class="in"><span class="tx"><b>iPhone</b><span class="wrap">Ouvre ce lien dans Safari, touche le bouton Partager (carré avec une flèche), puis « Sur l'écran d'accueil ».</span></span></span></div>
-    <div class="row"><span class="in"><span class="tx"><b>Android</b><span class="wrap">Ouvre ce lien dans Chrome, touche le menu ⋮, puis « Ajouter à l'écran d'accueil » ou « Installer l'application ».</span></span></span></div></div>`));
+  $('#installBtn').addEventListener('click', installSheet);
   bindSeg(app, 'theme', v => { localStorage.setItem('budget-theme', v); applyTheme(); });
   $('#swatches').addEventListener('click', e => {
     const b = e.target.closest('[data-amb]'); if (!b) return;
@@ -3342,9 +3368,63 @@ const GUIDE = [
   { hash: '#/reglages', sel: '#accCard', text: 'Tes comptes : compte courant, espèces, et ceux que tu ajoutes (livret, coffre…). Touche un compte pour voir son historique.' },
   { hash: () => `#/tableau/${todayK()}`, sel: '#mt', anchor: '.stick', text: 'Retrouve ici ton mois, jour par jour. Touche une case pour la modifier. Tes totaux restent affichés en bas.', text2: 'Glisse le nom du mois pour en changer, ou touche-le pour choisir.' }
 ];
+// première utilisation (nouveaux inscrits seulement : _opt.ob posé à l'inscription) : combien il y a sur chaque compte aujourd'hui
+// ob 1 = à montrer ; « Plus tard » → 2 = revient une seule fois, à la prochaine ouverture ; 0 = fini
+const obKey = () => `budget-ob-later:${S.user?.uid || 'local'}`;
+const obState = () => Number(S.profile.comptes?._opt?.ob || 0);
+const obPending = () => S.ready && (obState() === 1 || obState() === 2) && !sessionStorage.getItem(obKey());
+function maybeOnboard() {
+  if (!obPending() || $('#onb') || !accList().length || !$('#app [data-view]') || document.body.dataset.view === 'login') return;
+  $('#guide')?.remove();
+  const ob = obState();
+  const rowHtml = (id, a) => `<div class="row obrow" data-id="${esc(id)}" data-e="${a.e ? 1 : 0}" data-c="${a.c ?? 0}"><span class="sqi ghost"><i class="adot" style="background:${ACC_COLORS[(a.c ?? 0) % ACC_COLORS.length]}"></i></span><span class="in">
+      <input class="obn" value="${esc(a.n || '')}" placeholder="${a.ph || 'Nom du compte'}" aria-label="Nom du compte" autocomplete="off">
+      <span class="pmw"><input class="obv" inputmode="decimal" placeholder="0,00 €" aria-label="Montant sur ${esc(a.n || 'ce compte')}" autocomplete="off"><button type="button" class="pm" aria-label="Changer le signe (plus ou moins)">±</button></span></span></div>`;
+  const o = document.createElement('div'); o.id = 'onb'; o.className = 'onb';
+  o.innerHTML = `<div class="onbin">
+    <h1>Combien as-tu aujourd'hui ?</h1><p class="osub">Ta cagnotte partira de là.</p>
+    <div class="list" id="obList">${accList().map(a => rowHtml(a.id, a)).join('')}
+      <button type="button" class="row" id="obAdd"><span class="sqi ghost"></span><span class="in"><span class="tx"><b class="lnk">+ Ajouter un compte</b><span>Livret A, LDDS…</span></span></span></button></div>
+    <p class="hint">Note ensuite seulement tes nouvelles dépenses, celles d'avant sont déjà comprises.</p>
+    <p class="err" id="obErr"></p>
+    <button type="button" class="btn primary" id="obGo">Commencer</button>
+    <button type="button" class="tlink obl" id="obLater">Plus tard</button>
+  </div>`;
+  document.body.append(o);
+  let added = 0;
+  $('#obAdd', o).addEventListener('click', () => {
+    const c = (freeColor() + added) % ACC_COLORS.length;
+    $('#obAdd', o).insertAdjacentHTML('beforebegin', rowHtml('n' + added++, { n: '', e: false, c, ph: 'Livret A, LDDS…' }));
+    const rows = $$('.obrow', o); rows[rows.length - 1].querySelector('.obn').focus();
+  });
+  const close = () => { o.classList.add('out'); setTimeout(() => { o.remove(); setTimeout(maybeGuide, 300); }, 260); };
+  $('#obLater', o).addEventListener('click', () => {
+    sessionStorage.setItem(obKey(), '1');
+    store.applyRaw('p', null, { comptes: { _opt: { ob: ob === 1 ? 2 : 0 } } });
+    close();
+  });
+  $('#obGo', o).addEventListener('click', () => {
+    const cur = JSON.parse(JSON.stringify(S.profile.comptes || {})), patch = {};
+    let i = accList().length, bad = null;
+    for (const r of $$('.obrow', o)) {
+      const raw = r.querySelector('.obv').value.trim(), v = raw === '' ? 0 : parseAmount(raw), n = r.querySelector('.obn').value.trim();
+      if (v == null) { bad = r.querySelector('.obv'); break; }
+      const id = r.dataset.id;
+      if (cur[id]) { patch[id] = { v }; if (n) patch[id].n = n; }
+      else if (n || v) { const nid = 'a' + newId(); patch[nid] = { n: n || 'Compte', e: false, v, o: i++, c: Number(r.dataset.c) || 0 }; }
+    }
+    if (bad) { $('#obErr', o).textContent = "Ce montant n'est pas lisible, ex : 1 250,50."; bad.focus(); return; }
+    const next = deepMerge(cur, patch);
+    let cpt = 0, espv = 0;
+    for (const [id, a] of Object.entries(next)) { if (id[0] === '_') continue; if (a.e) espv += a.v || 0; else cpt += a.v || 0; }
+    patch._opt = { ob: 0 };
+    store.applyRaw('p', null, { comptes: patch, soldeCpt: cpt, soldeEsp: espv });
+    close();
+  });
+}
 const guideKey = () => `budget-guide:${S.user?.uid || 'local'}`;
 function maybeGuide() {
-  if ($('#guide') || !S.ready || !$('#sheet').hidden || !$('#app [data-view]') || document.body.dataset.view === 'login') return;
+  if (obPending() || $('#onb') || $('#guide') || !S.ready || !$('#sheet').hidden || !$('#app [data-view]') || document.body.dataset.view === 'login') return;
   const seen = Number(localStorage.getItem(guideKey()) || 0);
   if (seen >= GUIDE_VERSION) return;
   const isNew = !Object.values(S.months).some(mo => Object.keys(mo.ops || {}).length) && !Object.keys(S.profile.recurrents || {}).length;
@@ -3449,7 +3529,91 @@ const AUTH_ERR = {
   'auth/unauthorized-domain': 'Ce site n\'est pas encore autorisé dans Firebase (voir le guide, étape « domaines autorisés »).',
   'auth/popup-closed-by-user': ''
 };
+/* ---------- installer l'appli (écran d'accueil du téléphone) ---------- */
+let BIP = null;   // Android : la vraie demande d'installation, quand Chrome la propose
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); BIP = e; document.dispatchEvent(new Event('bip')); });
+window.addEventListener('appinstalled', () => { BIP = null; document.dispatchEvent(new Event('bip')); });
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function installPlat() {
+  const ua = navigator.userAgent;
+  const ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  if (ios) {
+    if (/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua)) return 'ios-other';
+    // le numéro « iPhone OS » du user agent est figé depuis iOS 26 : on lit « Version/NN » (Safari)
+    const v = Number(/Version\/(\d+)/.exec(ua)?.[1] || 0);
+    return v >= 27 ? 'ios27' : v >= 26 ? 'ios26' : 'ios18';
+  }
+  if (/Android/.test(ua)) return 'android';
+  return 'desktop';
+}
+const IG = p => `<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</g></svg>`;
+const INST_IC = {
+  menu: IG('<path d="M5 7h14M5 12h14M5 17h14"/>'),
+  share: IG('<path d="M12 3.5v11M8.2 7.2 12 3.5l3.8 3.7"/><path d="M8.5 10H7a1.5 1.5 0 0 0-1.5 1.5v7A1.5 1.5 0 0 0 7 20h10a1.5 1.5 0 0 0 1.5-1.5v-7A1.5 1.5 0 0 0 17 10h-1.5"/>'),
+  more: IG('<path d="m7 10 5 5 5-5"/>'),
+  add: IG('<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M12 8.5v7M8.5 12h7"/>'),
+  dots: IG('<circle cx="5.5" cy="12" r=".9" fill="currentColor"/><circle cx="12" cy="12" r=".9" fill="currentColor"/><circle cx="18.5" cy="12" r=".9" fill="currentColor"/>'),
+  kebab: IG('<circle cx="12" cy="5.5" r=".9" fill="currentColor"/><circle cx="12" cy="12" r=".9" fill="currentColor"/><circle cx="12" cy="18.5" r=".9" fill="currentColor"/>')
+};
+function installSteps(plat) {
+  const st = (ic, txt, cls = '') => ({ ic, txt, cls });
+  const L = {
+    ios27: [st(INST_IC.menu, 'Touche les trois lignes, à gauche de l\'adresse.'), st(INST_IC.share, 'Touche « Partager ».'), st(INST_IC.more, 'Touche « En voir plus ».', 'round'), st(INST_IC.add, 'Touche « Sur l\'écran d\'accueil ».'), st('<span class="pillb">Ajouter</span>', 'Touche « Ajouter ».', 'pill')],
+    ios26: [st(INST_IC.share, 'Touche « Partager ».<small>Tu ne le vois pas ? Touche d\'abord ••• à côté de l\'adresse.</small>'), st(INST_IC.more, 'Touche « En voir plus ».', 'round'), st(INST_IC.add, 'Touche « Sur l\'écran d\'accueil ».'), st('<span class="pillb">Ajouter</span>', 'Touche « Ajouter ».', 'pill')],
+    ios18: [st(INST_IC.share, 'Touche « Partager », en bas de l\'écran.'), st(INST_IC.add, 'Touche « Sur l\'écran d\'accueil ».<small>Fais défiler la liste si tu ne le vois pas.</small>'), st('<span class="pillb">Ajouter</span>', 'Touche « Ajouter ».', 'pill')],
+    android: [st(INST_IC.kebab, 'Touche ⋮ en haut à droite.'), st(INST_IC.add, 'Touche « Installer l\'appli » ou « Ajouter à l\'écran d\'accueil ».'), st('<span class="pillb">Installer</span>', 'Touche « Installer ».', 'pill')]
+  }[plat];
+  if (plat === 'ios-other') return `<p class="inst-note">Pour l'installer, ouvre cette page dans Safari, puis suis les étapes.</p><button type="button" class="btn" data-copylink>Copier le lien</button>`;
+  if (!L) return '';
+  return `<ol class="isteps">${L.map((x, i) => `<li><span class="in">${i + 1}</span><span class="ic ${x.cls}">${x.ic}</span><span class="it">${x.txt}</span></li>`).join('')}</ol>${plat.startsWith('ios2') ? '<p class="inst-note">Laisse « Ouvrir comme app web » activé.</p>' : ''}`;
+}
+function bindInstall(root, plat) {
+  const draw = () => {
+    const box = $('.inst-steps', root); if (!box) return;
+    if (plat === 'android' && BIP) box.innerHTML = `<button type="button" class="btn primary" data-bip>Installer</button><p class="inst-note">Une icône Mon budget s'ajoute à ton écran d'accueil.</p>`;
+    else box.innerHTML = installSteps(plat);
+  };
+  draw();
+  const onBip = () => draw();
+  document.addEventListener('bip', onBip);
+  root.addEventListener('click', async e => {
+    if (e.target.closest('[data-bip]') && BIP) { const ev = BIP; BIP = null; ev.prompt(); try { const r = await ev.userChoice; if (r.outcome === 'accepted') toast('Installé : ouvre Mon budget depuis ton écran d\'accueil.'); } catch (x) { /* annulé */ } draw(); }
+    if (e.target.closest('[data-copylink]')) { try { await navigator.clipboard.writeText(location.href.split('#')[0]); toast('Lien copié.'); } catch (x) { toast(location.href.split('#')[0]); } }
+  });
+  return () => document.removeEventListener('bip', onBip);
+}
+// première ouverture dans le navigateur d'un téléphone, avant la connexion (Safari et l'appli installée ne partagent pas leurs données)
+const wantInstallPage = () => !isStandalone() && ['ios27', 'ios26', 'ios18', 'ios-other', 'android'].includes(installPlat()) && !localStorage.getItem('budget-install-skip');
+function renderInstall() {
+  current = { view: 'install', update: null };
+  document.body.dataset.view = 'login';
+  renderTabs('login');
+  const plat = installPlat(), app = $('#app');
+  app.innerHTML = `<div class="install" data-view="install">
+    <div class="ihead"><img src="icons/icon-192.png" alt=""><div><h1>Installe Mon budget</h1><p>En plein écran, comme une vraie appli.</p></div></div>
+    <div class="inst-steps"></div>
+    <button type="button" class="tlink iskip" id="iSkip">Continuer sans installer</button>
+  </div>`;
+  const off = bindInstall($('.install', app), plat);
+  $('#iSkip').addEventListener('click', () => { localStorage.setItem('budget-install-skip', '1'); off(); renderLogin(); });
+}
+function installSheet() {
+  const plat = installPlat();
+  if (isStandalone()) return openSheet(`<h2>Installer l'appli</h2><p class="sub">Mon budget est déjà installé sur cet appareil.</p><button class="btn" data-close>OK</button>`);
+  if (plat === 'desktop') {
+    openSheet(`<div class="sbar"><span></span><h2>Installer l'appli</h2><button type="button" class="rt" data-close>OK</button></div>
+      <p class="sub">Ouvre ce lien sur ton téléphone, puis :</p>${segHtml('ip', [['ios27', 'iPhone'], ['android', 'Android']], 'ios27', 'mini half')}
+      <div class="inst-steps"></div><p class="inst-note" id="ipOld">iPhone plus ancien : « Partager » en bas de l'écran, puis « Sur l'écran d'accueil ».</p>`, p => {
+      const show = v => { $('.inst-steps', p).innerHTML = installSteps(v); $('#ipOld', p).hidden = v !== 'ios27'; };
+      bindSeg(p, 'ip', show); show('ios27');
+    });
+    return;
+  }
+  openSheet(`<div class="sbar"><span></span><h2>Installer l'appli</h2><button type="button" class="rt" data-close>OK</button></div><div class="inst-steps"></div>`, p => bindInstall(p, plat));
+}
+
 function renderLogin() {
+  if (wantInstallPage()) return renderInstall();
   current = { view: 'login', update: null };
   document.body.dataset.view = 'login';
   renderTabs('login');
