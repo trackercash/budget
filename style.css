@@ -142,6 +142,8 @@ body[data-view="tableau"] #app,body[data-view="recap"] #app{max-width:720px}
 .toggle::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 2px 4px rgba(0,0,0,.2);transition:transform .2s}
 .toggle.on{background:var(--green)}
 .toggle.on::after{transform:translateX(20px)}
+.toggle:disabled{opacity:.45}
+.row.dis b{color:var(--ink2)}
 .err{color:var(--red);font-size:14px;min-height:0}
 .err:empty{display:none}
 .form{display:grid;gap:10px}
@@ -307,7 +309,7 @@ body[data-view="tableau"]{overflow:hidden;height:100vh;height:100dvh}
 .cw.more::after{opacity:1}
 .dayrow.alt{--rowbg:color-mix(in srgb,var(--amb) 11%,var(--bg))}
 html.dark .dayrow.alt{--rowbg:color-mix(in srgb,var(--amb) 24%,var(--bg))}
-.nx{position:absolute;z-index:2;right:4px;top:5px;display:none;align-items:center;gap:1px;padding:4px 7px 4px 9px;border-radius:12px;background:var(--blue);color:#fff;font-size:12px;font-weight:600}
+.nx{position:absolute;z-index:2;right:4px;top:50%;transform:translateY(-50%);display:none;align-items:center;gap:1px;padding:4px 7px 4px 9px;border-radius:12px;background:var(--blue);color:#fff;font-size:12px;font-weight:600}
 .nx svg.ico{width:11px;height:11px}
 .cw.more .nx{display:flex}
 .op{padding:8px 6px;display:flex;flex-direction:column;justify-content:center;gap:3px;text-align:left;border-radius:10px;margin:3px 1px;min-width:0;color:var(--ink)}
@@ -654,7 +656,7 @@ input.din{cursor:pointer;caret-color:transparent;font-size:16px}
 #tpov .panel::after{content:"";position:absolute;left:0;right:0;top:calc(100% - 1px);height:70vh;background:var(--bg);pointer-events:none}
 @media (min-width:700px){#tpov .panel::after{display:none}}
 #tpov .dtype{height:120px;padding:0;align-items:center}
-input.dpin{cursor:pointer;caret-color:transparent;font-size:16px}
+input.dpin{cursor:pointer;caret-color:transparent;font-size:16px;text-align:center}
 input.dpin::placeholder{color:var(--ink3);opacity:1}
 .fqb{align-self:flex-start}
 
@@ -716,3 +718,39 @@ body[data-view="recurrents"] #topfill{display:none}   /* la bulle flotte seule, 
 .row .tx>span.rs1{}
 .row .tx>span.rs2{margin-top:0}
 .foot .ver{display:block;font-size:10px;margin-top:3px;opacity:.75;letter-spacing:.02em}
+/* fiche d'un compte */
+.item.pale{opacity:.55}
+#sheet .sub .seg.mini{margin-top:4px}
+#sheet #cQ{width:100%;font-size:16px;padding:10px 14px;border-radius:12px;border:0;background:var(--fill);color:var(--ink);margin-top:6px}
+#aHist .secth{margin-top:14px}
+#aHist .secth:first-child{margin-top:4px}
+
+/* recherche : bouton filtre rond et menu en verre dépoli (façon Photos) */
+.search .srow{display:flex;align-items:center;gap:10px;margin:4px 0 10px}
+.search .srow .sfield{flex:1;margin:0}
+.fbtn{position:relative;flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--fill);color:var(--ink);transition:background .2s,color .2s}
+.fbtn svg.ico{width:19px;height:19px}
+.fbtn.on{background:var(--blue);color:#fff}
+.fbtn i{position:absolute;top:-3px;right:-3px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:#fff;color:var(--blue);font:700 11px/17px -apple-system,system-ui,sans-serif;font-style:normal;box-shadow:0 1px 3px rgba(0,0,0,.25);display:none}
+.fbtn.on i{display:block}
+#fmenu{position:fixed;z-index:60;min-width:232px;max-width:calc(100vw - 32px);padding:6px 0;border-radius:14px;background:var(--glass);backdrop-filter:blur(30px) saturate(1.8);-webkit-backdrop-filter:blur(30px) saturate(1.8);box-shadow:0 10px 40px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.06);transform-origin:top right;transform:scale(.6);opacity:0;transition:transform .28s cubic-bezier(.2,.9,.3,1.15),opacity .18s}
+#fmenu.in{transform:none;opacity:1}
+#fmenu .fh{padding:6px 16px 4px;font-size:13px;color:var(--ink2)}
+#fmenu .fi{display:flex;align-items:center;gap:6px;width:100%;padding:10px 16px 10px 10px;text-align:left;color:var(--ink);font-size:16px}
+#fmenu .fi:active{background:var(--fill)}
+#fmenu .ck{width:22px;flex:none;display:grid;place-items:center;color:var(--ink)}
+#fmenu .ck svg.ico{width:16px;height:16px}
+#fmenu .fl{flex:1;min-width:0;display:flex;flex-direction:column}
+#fmenu .fl small{font-size:13px;color:var(--ink2)}
+#fmenu .fl .adot{display:none}
+#fmenu .fgo{color:var(--ink3)}
+#fmenu .fgo svg.ico{width:13px;height:13px}
+#fmenu .fback .ck svg.ico{transform:rotate(180deg);color:var(--blue)}
+#fmenu .fsep{height:.5px;background:var(--sep);margin:5px 0}
+button.item .t{color:var(--ink)}
+button.item .s{color:var(--ink2)}
+#accOpts .tx b{white-space:normal}
+/* ligne qui continue : une marge à droite pour la pastille « +N », centrée en hauteur, qui ne couvre jamais le montant de la 3e case */
+.cw.hasmore .cells{padding-right:42px;scroll-padding-right:42px}
+.cw.hasmore::after{width:46px}
+.op .v.lg{font-size:13px;letter-spacing:-.2px;gap:4px}
