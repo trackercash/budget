@@ -333,8 +333,13 @@ html.dark .dayrow.alt{--rowbg:color-mix(in srgb,var(--amb) 24%,var(--bg))}
 .lv .row .dot{width:9px;height:9px}
 .emptyday{text-align:center;color:var(--ink2);padding:40px 16px}
 .emptyday .tlink{display:inline-flex}
-@keyframes flashrow{0%,40%{background:color-mix(in srgb,var(--yellow) 30%,transparent)}100%{background:transparent}}
-.flash,.flash1{animation:flashrow 2s ease-out}
+/* « Aujourd'hui » et retour de recherche : la bulle concernée s'illumine doucement, avec ses arrondis */
+@keyframes glow{0%{opacity:0}15%{opacity:1}55%{opacity:1}100%{opacity:0}}
+@keyframes glowcard{0%{background-color:var(--card);box-shadow:0 0 0 0 transparent}15%,55%{background-color:color-mix(in srgb,var(--amb) 14%,var(--card));box-shadow:0 0 0 1.5px color-mix(in srgb,var(--amb) 45%,transparent)}100%{background-color:var(--card);box-shadow:0 0 0 0 transparent}}
+.list.flash{animation:glowcard 1.8s cubic-bezier(.25,.1,.25,1) both}
+.dayrow.flash,.flash1{position:relative}
+.dayrow.flash::after,.flash1::after{content:"";position:absolute;inset:3px 4px;border-radius:14px;background:color-mix(in srgb,var(--amb) 15%,transparent);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--amb) 42%,transparent);pointer-events:none;z-index:2;animation:glow 1.8s cubic-bezier(.25,.1,.25,1) both}
+@media (prefers-reduced-motion:reduce){.list.flash,.dayrow.flash::after,.flash1::after{animation-duration:.01s}}
 /* récap du mois sous le tableau */
 .monthsum{padding:6px 16px 0}
 .tcard{padding:6px 4px;overflow-x:auto}
@@ -665,8 +670,8 @@ input.dpin::placeholder{color:var(--ink3);opacity:1}
 .seg.haspill>button.on,.vseg.haspill>button.on,#tabs.haspill>button.on{background:transparent;box-shadow:none}
 .seg.haspill>button,.vseg.haspill>button,#tabs.haspill>button{transition:color .2s}
 /* barres des graphiques : elles poussent quand on arrive sur la page (n'empêchent jamais de toucher) */
-body.enter .cd .up i{transform-origin:50% 100%;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
-body.enter .cd .dn i{transform-origin:50% 0;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
+body.enter :not(.pre)>.home .cd .up i{transform-origin:50% 100%;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
+body.enter :not(.pre)>.home .cd .dn i{transform-origin:50% 0;animation:barup .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 6ms)}
 body.enter .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both}
 @keyframes barup{from{transform:scaleY(0)}}
 @keyframes barx{from{transform:scaleX(0)}}
@@ -693,7 +698,7 @@ body.enter .yl .yb i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,
 }
 .row .tx>span:has(br){white-space:normal;line-height:1.35}
 /* accueil : les pages 2 et 3 s'animent quand on arrive dessus */
-body.enter .split i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 40ms)}
+body.enter :not(.pre)>.home .split i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.8,.2,1) both;animation-delay:calc(var(--i,0) * 40ms)}
 /* pages 2 et 3 : en attente (cachées), puis déploiement lent et doux à l'arrivée */
 .pg .three b,.pg .tile .big,.pg .huge,.pg .acc-tile b,.pg .card .big{transition:opacity .7s cubic-bezier(.25,.1,.25,1)}
 .pg.pre .three b,.pg.pre .tile .big,.pg.pre .huge,.pg.pre .acc-tile b,.pg.pre .card .big{opacity:0;transition:none}
@@ -710,3 +715,4 @@ body.enter .split i{transform-origin:0 50%;animation:barx .34s cubic-bezier(.2,.
 body[data-view="recurrents"] #topfill{display:none}   /* la bulle flotte seule, comme le dock : la liste glisse librement derrière */
 .row .tx>span.rs1{}
 .row .tx>span.rs2{margin-top:0}
+.foot .ver{display:block;font-size:10px;margin-top:3px;opacity:.75;letter-spacing:.02em}
