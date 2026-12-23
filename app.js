@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.27';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.28';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -352,12 +352,8 @@ function monthOps(k, raw = false) {
     list.push({ id: 'r:' + rid, rec: rid, kind: 'rec', j, m: r.m, v: r.v, p: r.p, a: r.a, t: '', c: 0, fut });
   }
   list.sort((a, b) => a.j - b.j || (a.kind === b.kind ? 0 : a.kind === 'rec' ? -1 : 1) || (a.t || '').localeCompare(b.t || '') || a.c - b.c);
-  if (raw) return list;
-  // ce qui compte vraiment : sans les comptes masqués non comptés (ni les espèces si elles sont éteintes)
-  const cx = countCtx();
-  const out = cx.all ? list : list.map(o => effOp(o, cx)).filter(Boolean);
-  out.adds = addsIn(k);
-  return out;
+  if (!raw) list.adds = addsIn(k);
+  return list;
 }
 
 // total des récurrents d'une liste (net : gains − dépenses), par espèces / compte
@@ -429,64 +425,34 @@ function opWhere(o) {
   if (MOVE(o.p)) return `${accName(accOf(o))} → ${accName(accTo(o))}`;
   return accName(accOf(o));
 }
-/* ---------- ce qui compte dans les totaux ----------
-   profile.comptes._opt = { cm: compter les comptes masqués, eo: espèces éteintes } (rangé avec les comptes : règles Firestore inchangées)
-   Mes comptes activé : tout compte compte (sauf les espèces de base si elles sont éteintes).
-   Désactivé : compte courant + espèces de base seulement, sauf si « Compter les comptes masqués » est allumé.
-   Un mouvement dont un seul côté compte devient une dépense (argent qui part) ou un gain (argent qui revient).
-   Rien n'est effacé : rallumer une option remet tout comme avant. */
+/* ---------- options (profile.comptes._opt, rangé avec les comptes : règles Firestore inchangées) ----------
+   RÈGLE : un interrupteur ne change JAMAIS un chiffre. Les totaux comprennent toujours tous les comptes.
+   « Mes comptes » montre ou cache le détail ; « Espèces » éteint (eo) cache seulement Espèces, Retrait et Dépôt.
+   (Une ancienne option « cm » de la v1.27 peut rester enregistrée : elle n'a plus aucun effet.) */
 const accOpt = () => S.profile.comptes?._opt || {};
 const espOff = () => !!accOpt().eo;
-const cntHidden = () => !!accOpt().cm;
 function accBase(cash) { const l = accList().filter(a => !!a.e === cash); return (l.find(a => a.d) || l[0])?.id; }
 function setAccOpt(patch) { return store.mergeProfile({ comptes: { _opt: patch } }); }
 // autres comptes que le compte courant et les espèces de base (livrets, coffre…)
 const otherAccs = () => { const B = accBase(false), E = accBase(true); return accList().filter(a => a.id !== B && a.id !== E); };
 // « Virement » : avec Mes comptes, ou dès qu'un autre compte existe
 const virOK = () => accOn() || otherAccs().length > 0;
-// Retrait / Dépôt : seulement s'il reste des espèces comptées
-const cashOK = () => accOn() ? accList().some(a => a.e && accCounted(a.id)) : !espOff();
+// Retrait / Dépôt : cachés quand les espèces sont éteintes (sauf autre caisse d'espèces avec Mes comptes)
+const cashOK = () => !espOff() || (accOn() && accList().some(a => a.e && a.id !== accBase(true)));
 function sensList(keep) {
   return [[-1, 'Dépense'], [1, 'Gain']]
     .concat(cashOK() || keep === 'ret' || keep === 'depot' ? [['ret', 'Retrait'], ['depot', 'Dépôt']] : [])
     .concat(virOK() || keep === 'vir' ? [['vir', 'Virement']] : []);
 }
-function countCtx() {
-  const l = accList(), has = l.length > 0, B = accBase(false), E = accBase(true), eo = espOff(), on = accOn();
-  const ok = {};
-  for (const a of l) ok[a.id] = (a.id === E && eo) ? false : (on || cntHidden() || a.id === B || a.id === E);
-  const all = has ? l.every(a => ok[a.id]) : !eo;
-  return { has, ok, eo, all };
-}
-const accCounted = id => { const cx = countCtx(); return !cx.has || cx.ok[id] !== false; };
-function effOp(o, cx = countCtx()) {
-  if (!cx.has) {   // sans compte créé : seules les espèces peuvent être éteintes
-    if (!cx.eo) return o;
-    if (o.p === 'esp') return null;
-    if (o.p === 'ret') return { ...o, p: 'cb', v: -Math.abs(o.v), conv: 1 };
-    if (o.p === 'depot') return { ...o, p: 'cb', v: Math.abs(o.v), conv: 1 };
-    return o;
-  }
-  const cash = id => !!S.profile.comptes?.[id]?.e;
-  if (!MOVE(o.p)) return cx.ok[accOf(o)] === false ? null : o;
-  const f = accOf(o), t = accTo(o), cf = cx.ok[f] !== false, ct = cx.ok[t] !== false;
-  if (cf && ct) return o;
-  if (!cf && !ct) return null;
-  const v = Math.abs(o.v);
-  return cf ? { ...o, p: cash(f) ? 'esp' : 'cb', v: -v, a: f, conv: 1 } : { ...o, p: cash(t) ? 'esp' : 'cb', v, a: t, conv: 1 };
-}
 // compte ajouté après le mois de départ : il compte à partir du jour de son ajout (a.s = 'AAAA-MM-JJ')
 const addK = a => a.s && a.s.slice(0, 7) > (S.profile.debut || '2027-01') ? a.s.slice(0, 7) : null;
 function addsIn(k) {
-  const cx = countCtx();
-  return accList().filter(a => addK(a) === k && cx.ok[a.id] !== false).map(a => ({ id: a.id, n: a.n, e: !!a.e, v: a.v || 0, j: Number(a.s.slice(8, 10)) || 1 }));
+  return accList().filter(a => addK(a) === k).map(a => ({ id: a.id, n: a.n, e: !!a.e, v: a.v || 0, j: Number(a.s.slice(8, 10)) || 1 }));
 }
-// argent du départ qui compte : le point de départ, moins les comptes hors des totaux et ceux ajoutés plus tard
+// argent du départ : le point de départ, moins les comptes ajoutés plus tard (ils arrivent le jour de leur ajout)
 function startBal() {
   let esp = S.profile.soldeEsp || 0, cb = S.profile.soldeCpt || 0;
-  const cx = countCtx();
-  if (!cx.has) return { esp: cx.eo ? 0 : esp, cb };
-  for (const a of accList()) if (cx.ok[a.id] === false || addK(a)) { if (a.e) esp -= a.v || 0; else cb -= a.v || 0; }
+  for (const a of accList()) if (addK(a)) { if (a.e) esp -= a.v || 0; else cb -= a.v || 0; }
   return { esp, cb };
 }
 // solde de chaque compte : départ + tout ce qui est noté jusqu'à la fin du mois endK (prévus exclus, comme la cagnotte)
@@ -1241,8 +1207,13 @@ document.addEventListener('click', e => {
     return;
   }
   if (location.hash === target) { setY(0, true); return; }
+  NAVS.tab = true;   // un onglet ouvre toujours sa page depuis le début (Accueil = page de saisie)
   location.hash = target;
 });
+// retour en arrière (geste du bord gauche de l'iPhone, bouton retour) : on revient là où on était,
+// même page de l'accueil, même position. Un onglet ou un lien repart du début.
+const NAVS = { stack: [], pos: {}, prev: null, tab: false };
+const normHash = h => (!h || h === '#' || h === '#/') ? '#/' : h;
 
 function topBar(title, opts = {}) {
   return `<header class="top big"><div class="tt"><h1 class="large">${esc(title)}</h1></div><div class="acts">${opts.close ? `<a href="${opts.close === true ? '#/' : opts.close}" class="icb" aria-label="Fermer">${ICON.x}</a>` : ''}${opts.extra || ''}</div></header>${banner()}`;
@@ -1320,6 +1291,16 @@ function banner() {
 let current = { view: null, update: null };
 function route() {
   if (!S.ready) return;
+  const nh = normHash(location.hash);
+  let back = false;
+  if (NAVS.prev && NAVS.prev !== nh) {
+    NAVS.pos[NAVS.prev] = { y: getY(), x: $('#pager')?.scrollLeft ?? null };   // la position de la page qu'on quitte
+    const st = NAVS.stack;
+    if (!NAVS.tab && st.length >= 2 && st[st.length - 2] === nh) { st.pop(); back = true; }
+    else { st.push(nh); if (st.length > 50) st.shift(); }
+  } else if (!NAVS.stack.length) NAVS.stack.push(nh);
+  if (NAVS.tab) delete NAVS.pos[nh];
+  NAVS.tab = false; NAVS.prev = nh; S.navBack = back;
   closeSheet();
   if (!FINE()) dropFocus();   // changer de page libère la case active
   const h = location.hash.replace(/^#\/?/, '');
@@ -1341,7 +1322,11 @@ function route() {
   clearTimeout(route.ent); route.ent = setTimeout(() => document.body.classList.remove('enter'), 900);
   requestAnimationFrame(() => { animNums(true); syncPills(); });
   timeHints(app);
-  if (!S.keepScroll) window.scrollTo(0, 0);
+  const was = back && NAVS.pos[nh];
+  if (was) {
+    const put = () => { const pg = $('#pager'); if (pg && was.x) pg.scrollTo({ left: was.x, behavior: 'instant' }); setY(was.y); };
+    put(); requestAnimationFrame(put); setTimeout(put, 120);
+  } else if (!S.keepScroll) window.scrollTo(0, 0);
   S.keepScroll = false;
   renderTabs(view === 'depart' ? 'reglages' : views[view] ? view : '');
   refreshSync(); refreshHist();
@@ -1560,7 +1545,7 @@ function drawInfoPage() {
   const lyPct = ly ? Math.round(((ytd || 0) - ly) / Math.abs(ly) * 100) : null;
   const html = `<div class="card chartcard">
       <div class="ctitle">${esc(MOIS[m - 1])}, jour par jour</div>
-      <div class="three"><div><span class="cap">Dépensé</span><b class="neg">${esc(eur0(t.all.dep))}</b></div><div><span class="cap">Gagné</span><b class="pos">${esc(eur0(t.all.gain))}</b></div><div><span class="cap">Cagnotte</span><b>${esc(eur0(cag))}</b></div></div>
+      <div class="three"><div><span class="cap">Dépensé</span><b class="neg">${esc(eur0(t.all.dep))}</b></div><div><span class="cap">Gagné</span><b class="pos">${esc(eur0(t.all.gain))}</b></div><div><span class="cap">Cagnotte</span><b>${esc(eur0(cag))}</b>${!accOn() && otherAccs().length ? '<small class="allacc">tous comptes compris</small>' : ''}</div></div>
       <div class="chart" id="chart">${days.map((x, i) => `<button type="button" class="cd ${i + 1 > td ? 'f' : ''}" data-d="${i + 1}" aria-label="Le ${i + 1}" style="--i:${i}"><span class="up">${x.gain ? `<i style="height:${bh(x.gain)}%"></i>` : ''}</span><span class="dn">${x.dep ? `<i style="height:${bh(x.dep)}%"></i>` : ''}</span>${!x.gain && !x.dep ? '<em></em>' : ''}</button>`).join('')}</div>
       <div class="axis"><span>1</span><span>8</span><span>15</span><span>22</span><span>${nd}</span></div>
       <div class="tip" id="tip">Touche un jour pour voir ses montants</div>
@@ -1587,7 +1572,7 @@ function drawInfoPage() {
 /* ---------- accueil, page 3 : Mes comptes ---------- */
 function drawAccPage() {
   const el = $('#accPage'); if (!el) return;
-  const bal = accBalances(), l = accList().filter(a => accCounted(a.id));   // espèces éteintes : hors de la page
+  const bal = accBalances(), l = accList();
   const total = l.reduce((x, a) => x + bal[a.id], 0);
   const pos = l.filter(a => bal[a.id] > 0), sumPos = pos.reduce((x, a) => x + bal[a.id], 0) || 1;
   const html = `<div class="card cag">
@@ -1678,7 +1663,7 @@ function accSheet(id, k = todayK(), opts = {}) {
   const when = k === todayK() ? "aujourd'hui" : `fin ${kLabel(k).toLowerCase()}`;
   openSheet(`<h2>${accDot(id)}${esc(a.n)}</h2>
     <div class="sub">${a.e ? 'Espèces' : 'Banque'} · solde ${esc(when)} <b class="${cls(bal)}">${esc(money(bal))}</b>${a.s ? ` · ajouté le ${esc(a.s.split('-').reverse().join('/'))}` : ''}</div>
-    <div class="sub">${segHtml('aF', [['vir', 'Virements'], ['all', 'Tout']], pref, 'mini')}</div>
+    <div class="sub">${segHtml('aF', [['vir', 'Virements'], ['all', 'Tout']], pref, 'mini half')}</div>
     <div class="stack" id="aHist">${histHtml(pref)}</div>
     <div class="secth">Un virement noté en dépense ?</div>
     <div class="list"><button type="button" class="row" id="aConv"><span class="in"><span class="tx"><b class="lnk">Le retrouver et le changer en virement</b><span class="wrap">Une dépense ou un gain noté avant d'avoir ce compte</span></span><span class="chev">${ICON.chevR}</span></span></button></div>
@@ -1958,7 +1943,7 @@ function viewTable(app, arg) {
     const cell = v => `<td class="${cls(v)}">${esc(money(v))}</td>`;
     const depCell = v => `<td class="${v ? 'neg' : ''}">${esc(money(v))}</td>`;
     const gainCell = v => `<td class="${v ? 'pos' : ''}">${esc(money(v))}</td>`;
-    const cumulRow = isStart && (ON || accList().length || espOff())
+    const cumulRow = isStart && (ON || accList().length)
       ? `<tr><th>Solde de départ<div class="note">À changer dans Réglages › Point de départ.</div></th>${cell(cu.esp)}${cell(cu.cb)}${cell(cu.esp + cu.cb)}</tr>`
       : isStart
       ? `<tr><th>Solde de départ<div class="note">L'argent que tu avais au début. À remplir une seule fois.</div></th>
@@ -1987,7 +1972,7 @@ function viewTable(app, arg) {
         <tr><th>Dépôts<div class="note">Des espèces vers le compte.</div></th>${cell(-t.depot)}${cell(t.depot)}${cell(0)}</tr>
         ${t.vir ? `<tr><th>Virements<div class="note">Entre deux comptes, ou deux caisses d'espèces.</div></th><td></td><td></td><td>${esc(money(t.vir))}</td></tr>` : ''}
       </tbody></table></div>
-      ${ON ? `<div class="secth">Mes comptes, fin ${esc(MOIS[m - 1].toLowerCase())}</div><div class="list">${(() => { const b = accBalances(k); return accList().filter(a => accCounted(a.id) && !(addK(a) && addK(a) > k)).map(a => `<button type="button" class="row" data-acc="${esc(a.id)}">${accDot(a.id)}<span class="in"><span class="tx"><b>${esc(a.n)}</b></span><span class="val ${cls(b[a.id])}">${esc(money(b[a.id]))}</span><span class="chev">${ICON.chevR}</span></span></button>`).join(''); })()}</div>` : ''}
+      ${ON ? `<div class="secth">Mes comptes, fin ${esc(MOIS[m - 1].toLowerCase())}</div><div class="list">${(() => { const b = accBalances(k); return accList().filter(a => !(addK(a) && addK(a) > k)).map(a => `<button type="button" class="row" data-acc="${esc(a.id)}">${accDot(a.id)}<span class="in"><span class="tx"><b>${esc(a.n)}</b></span><span class="val ${cls(b[a.id])}">${esc(money(b[a.id]))}</span><span class="chev">${ICON.chevR}</span></span></button>`).join(''); })()}</div>` : ''}
       <p class="hint">Les retraits et dépôts déplacent de l'argent entre le compte et les espèces : ils changent les colonnes Espèces et Compte, jamais le total.</p>`;
     $$('#msum [data-acc]').forEach(b => b.addEventListener('click', () => accSheet(b.dataset.acc, k)));
     const bindSolde = (id, field) => {
@@ -2010,7 +1995,7 @@ function viewTable(app, arg) {
           ${t.ret ? `<tr><th>Retraits</th>${cell(t.ret)}${cell(-t.ret)}${cell(0)}</tr>` : ''}
           ${t.depot ? `<tr><th>Dépôts</th>${cell(-t.depot)}${cell(t.depot)}${cell(0)}</tr>` : ''}
           <tr><th>Différence</th>${cell(t.esp.diff)}${cell(t.cb.diff)}${cell(t.all.diff)}</tr>
-          <tr><th>Cagnotte</th>${cell(fin.esp)}${cell(fin.cb)}${cell(solde)}</tr>
+          <tr><th>Cagnotte${!accOn() && otherAccs().length ? '<div class="note">Tous comptes compris.</div>' : ''}</th>${cell(fin.esp)}${cell(fin.cb)}${cell(solde)}</tr>
         </tbody></table>
       </div>
       ${nPv ? `<div class="mbar-pv"><i class="dot" style="background:var(--yellow)"></i>Prévisionnel : <b>${esc(money(finP.esp + finP.cb))}</b> · ${nPv} prévu${nPv > 1 ? 's' : ''}</div>` : ''}
@@ -2429,7 +2414,7 @@ function fitRecap() {
 
 // récap : détail des soldes par compte à la fin du mois endK
 function accDetailSheet(endK, focus) {
-  const bal = accBalances(endK), l = accList().filter(a => accCounted(a.id));
+  const bal = accBalances(endK), l = accList();
   const grp = (title, list) => { const sum = list.reduce((x, a) => x + bal[a.id], 0); return `<div class="card" style="margin:0"><h2>${title} <b class="${cls(sum)}" style="float:right">${esc(money(sum))}</b></h2><div class="list">${list.map(a => `<button type="button" class="item rowbtn" data-acc="${esc(a.id)}"><span class="main"><span class="t">${accDot(a.id)}${esc(a.n)}</span></span><span class="amt ${cls(bal[a.id])}">${esc(money(bal[a.id]))}</span></button>`).join('') || '<div class="empty">Aucun compte.</div>'}</div></div>`; };
   const banks = l.filter(a => !a.e), cash = l.filter(a => a.e);
   const parts = { cb: grp('Banque', banks), esp: grp('Espèces', cash) };
@@ -2491,7 +2476,7 @@ async function exportExcel(y) {
   const stamp = `Mon budget · exporté le ${new Date().toLocaleDateString('fr-FR')}`;
   const typeOf = o => o.p === 'ret' ? 'Retrait' : o.p === 'depot' ? 'Dépôt' : o.p === 'vir' ? 'Virement' : o.v < 0 ? 'Dépense' : 'Gain';
   const whereOf = o => ON ? opWhere(o) : (o.p === 'esp' ? 'Espèces' : o.p === 'ret' ? 'Compte → Espèces' : o.p === 'depot' ? 'Espèces → Compte' : 'Carte / compte');
-  const stateOf = o => [o.kind === 'rec' ? 'Récurrent' : '', o.conv ? (o.v < 0 ? 'Virement vers un compte non compté' : 'Virement depuis un compte non compté') : '', o.pr ? 'Prévu, pas compté' : o.fut ? 'À venir, pas encore compté' : ''].filter(Boolean).join(' · ');
+  const stateOf = o => [o.kind === 'rec' ? 'Récurrent' : '', o.pr ? 'Prévu, pas compté' : o.fut ? 'À venir, pas encore compté' : ''].filter(Boolean).join(' · ');
   const dateOf = (k, j) => { const [yy, mm] = kParts(k); return new Date(Date.UTC(yy, mm - 1, j)); };
   // une ligne d'opération (même forme dans les onglets des mois et dans « Opérations »)
   const opRow = (ws, r, k, o, band, withMonth) => {
@@ -2549,7 +2534,7 @@ async function exportExcel(y) {
   }
   let r0 = TR + 2;
   if (ON && months.length) {   // solde de chaque compte à la fin de chaque mois
-    const l = accList().filter(a => accCounted(a.id)), span = l.length + 2;
+    const l = accList(), span = l.length + 2;
     const h = rs.getCell(r0, 1); h.value = 'Solde des comptes en fin de mois'; h.font = f({ bold: true, size: 13 });
     header(rs, r0 + 1, ['Mois', ...l.map(a => a.n), 'Total'], ['left', ...l.map(() => 'right'), 'right']);
     for (let c = RH.length + 1; c <= span; c++) rs.getColumn(c).width = 15;
@@ -2908,7 +2893,7 @@ function viewSearch(app) {
   let flt = { acc: [], type: [] };
   try { flt = Object.assign(flt, JSON.parse(sessionStorage.getItem('budget-sflt') || '{}')); } catch (e) { /* rien */ }
   const ON = accOn();
-  const accChoices = () => ON ? accList().filter(a => accCounted(a.id)).map(a => [a.id, a.n, accDot(a.id)]) : [['cb', 'Carte', '']].concat(espOff() ? [] : [['esp', 'Espèces', '']]);
+  const accChoices = () => ON ? accList().map(a => [a.id, a.n, accDot(a.id)]) : [['cb', 'Carte', '']].concat(espOff() ? [] : [['esp', 'Espèces', '']]);
   const TYPES = [['dep', 'Dépenses'], ['gain', 'Gains'], ['vir', 'Virements'], ['pr', 'Prévus']];
   const valid = () => { const ids = accChoices().map(x => x[0]); flt.acc = flt.acc.filter(x => ids.includes(x)); };
   valid();
@@ -2968,9 +2953,10 @@ function viewSearch(app) {
   $('#sK').addEventListener('change', e => { st.k = e.target.value; draw(); });
   $('#yBtn').addEventListener('click', () => wheelSheet(mkey(st.y, 1), true, k => { st.y = Number(k.slice(0, 4)); ui(); draw(); }));
   let tm;
-  q.addEventListener('input', () => { $('#sqx').hidden = !q.value; clearTimeout(tm); tm = setTimeout(draw, 120); });
+  q.value = S.navBack ? sessionStorage.getItem('budget-sq') || '' : ''; $('#sqx').hidden = !q.value;   // au retour, la recherche est encore là
+  q.addEventListener('input', () => { sessionStorage.setItem('budget-sq', q.value); $('#sqx').hidden = !q.value; clearTimeout(tm); tm = setTimeout(draw, 120); });
   q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); q.blur(); } });
-  $('#sqx').addEventListener('click', () => { q.value = ''; $('#sqx').hidden = true; draw(); q.focus(); });
+  $('#sqx').addEventListener('click', () => { q.value = ''; sessionStorage.removeItem('budget-sq'); $('#sqx').hidden = true; draw(); q.focus(); });
   const where = () => (st.scope === 'cur' ? kLabel(todayK()).toLowerCase() : st.scope === 'month' ? kLabel(st.k).toLowerCase() : st.scope === 'year' ? String(st.y) : 'tout') + (nF() ? ` · filtre (${nF()})` : '');
   function draw() {
     const res = runSearch(q.value, st.scope, st.k, st.y, keep());
@@ -3089,14 +3075,9 @@ function viewSettings(app, arg) {
   function drawAcc() {
     const tg = $('#accToggle'); tg.classList.toggle('on', accOn()); tg.setAttribute('aria-checked', String(accOn()));
     $('#accOpts').innerHTML = accOptsHtml();
-    $('#cmToggle')?.addEventListener('click', () => {
-      if (accOn()) return;
-      const v = !cntHidden();
-      setAccOpt({ cm: v }).then(() => toast(v ? 'Tous tes comptes comptent dans les totaux.' : 'Seuls ton compte courant et tes espèces comptent dans les totaux. Rien n\'est effacé.'), () => {}).finally(drawAcc);
-    });
     $('#espToggle')?.addEventListener('click', () => {
       const v = !espOff();
-      setAccOpt({ eo: v }).then(() => toast(v ? 'Espèces éteintes : elles ne comptent plus dans les totaux. Rien n\'est effacé.' : 'Espèces rallumées : tout revient comme avant.'), () => {}).finally(drawAcc);
+      setAccOpt({ eo: v }).then(() => toast(v ? 'Espèces, Retrait et Dépôt sont cachés. Tes totaux ne changent pas.' : 'Espèces, Retrait et Dépôt sont de retour.'), () => {}).finally(drawAcc);
     });
     $('#accMgr').innerHTML = accMgrHtml();
     $$('#accMgr [data-up]').forEach(b => b.addEventListener('click', e => {
@@ -3121,8 +3102,8 @@ function spDepHtml() {
 function viewDepart(app) {
   const ON = accOn(), HAS = accList().length > 0;
   // avec des comptes (même Mes comptes désactivé) : ceux qui comptent au départ ; un compte ajouté plus tard a sa propre date
-  const lines = () => HAS ? accList().filter(a => !addK(a) && accCounted(a.id)).map(a => ({ id: a.id, n: a.n, sub: a.e ? 'Espèces' : 'Banque', dot: accDot(a.id), v: a.v || 0 }))
-    : [{ id: 'cb', n: 'Compte', sub: 'Carte, virements', dot: '', v: S.profile.soldeCpt || 0 }].concat(espOff() ? [] : [{ id: 'esp', n: 'Espèces', sub: 'Argent liquide', dot: '', v: S.profile.soldeEsp || 0 }]);
+  const lines = () => HAS ? accList().filter(a => !addK(a)).map(a => ({ id: a.id, n: a.n, sub: a.e ? 'Espèces' : 'Banque', dot: accDot(a.id), v: a.v || 0 }))
+    : [{ id: 'cb', n: 'Compte', sub: 'Carte, virements', dot: '', v: S.profile.soldeCpt || 0 }].concat([{ id: 'esp', n: 'Espèces', sub: 'Argent liquide', dot: '', v: S.profile.soldeEsp || 0 }]);
   const cents = v => esc((v / 100).toFixed(2).replace('.', ','));
   let leave = null;
   const draw = () => {
@@ -3170,12 +3151,10 @@ function viewDepart(app) {
   draw();
   return () => { if (!document.activeElement?.closest?.('.depart')) draw(); };
 }
-// interrupteurs sous « Mes comptes » : comptes masqués, espèces
+// interrupteur sous « Mes comptes » : Espèces (n'enlève que des boutons, jamais un chiffre)
 function accOptsHtml() {
-  const ON = accOn(), others = otherAccs().length;
-  const sw = (id, on, dis) => `<button type="button" role="switch" class="toggle ${on ? 'on' : ''}" id="${id}" aria-checked="${on}" ${dis ? 'disabled' : ''}></button>`;
-  return (others ? `<div class="row ${ON ? 'dis' : ''}" id="cmRow">${ico('#8E8E93', 'bank')}<span class="in"><span class="tx"><b>Compter les comptes masqués</b><span class="wrap">${ON ? 'Avec Mes comptes, tous tes comptes comptent déjà.' : 'Livrets et autres comptes dans les totaux, sans le détail.'}</span></span>${sw('cmToggle', ON || cntHidden(), ON)}</span></div>` : '') +
-    `<div class="row" id="espRow">${ico('#FF9500', 'cash')}<span class="in"><span class="tx"><b>Espèces</b><span class="wrap">${espOff() ? 'Éteintes : tout passe sur le compte, sans retrait ni dépôt.' : 'Carte ou espèces à chaque opération.'}</span></span>${sw('espToggle', !espOff())}</span></div>`;
+  const on = !espOff();
+  return `<div class="row" id="espRow">${ico('#FF9500', 'cash')}<span class="in"><span class="tx"><b>Espèces</b><span class="wrap">${on ? 'Carte ou espèces à chaque opération.' : 'Éteint : plus de choix Espèces, ni Retrait, ni Dépôt. Les totaux ne changent pas.'}</span></span><button type="button" role="switch" class="toggle ${on ? 'on' : ''}" id="espToggle" aria-checked="${on}"></button></span></div>`;
 }
 function accMgrHtml() {
   if (!accOn()) return accList().length ? `<div class="row"><span class="sqi ghost"></span><span class="in"><span class="tx"><span class="wrap">Tes ${accList().length} comptes restent enregistrés : réactive l'option pour les retrouver.</span></span></span></div>` : '';

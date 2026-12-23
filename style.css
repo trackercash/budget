@@ -585,9 +585,7 @@ html,body{overscroll-behavior-y:none}
 .tph.empty>input{color:transparent}
 .tph.empty::after{content:"00:00";position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--ink3);font-size:16px;pointer-events:none}
 /* fenêtre ouverte : la bande de l'heure s'assombrit comme le reste */
-#topfill{transition:background-color .2s}
-body.dim #topfill{background-color:color-mix(in srgb,var(--bg) 62%,#000)}
-body.dim[data-view="home"] #topfill{background-color:color-mix(in srgb,var(--amb) 62%,#000)}
+/* fenêtre ouverte : le voile de la fenêtre couvre déjà la bande du haut (ne pas l'assombrir une 2e fois = barre grise) */
 
 /* case d'heure : on touche, la roulette s'ouvre */
 input.tin{cursor:pointer;caret-color:transparent;text-align:center;font-size:16px}
@@ -754,3 +752,5 @@ button.item .s{color:var(--ink2)}
 .cw.hasmore .cells{padding-right:42px;scroll-padding-right:42px}
 .cw.hasmore::after{width:46px}
 .op .v.lg{font-size:13px;letter-spacing:-.2px;gap:4px}
+#sheet .seg.half button{flex:1 1 0}
+.chartcard .three .allacc{display:block;font-size:11px;color:var(--ink2);margin-top:1px}
