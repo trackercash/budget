@@ -784,3 +784,19 @@ html.dark #sheet .panel,html.dark #mpov .panel,html.dark #tpov .panel{box-shadow
 .nempty svg.ico{width:44px;height:44px}
 .nempty p{font-size:16px;color:var(--ink2);margin:0}
 .cumul .hint.ex{font-size:12px;color:var(--ink3);line-height:1.5}
+
+/* ---------- v1.30 ---------- */
+.ndate{display:flex;flex-direction:column;gap:10px}
+.nquick{display:flex;gap:10px}
+.nquick button{flex:1 1 0;text-align:center;background:var(--fill);border:0;border-radius:12px;padding:11px 8px;font:inherit;font-size:15px;font-weight:500;color:var(--ink);-webkit-tap-highlight-color:transparent}
+.nquick button:active{opacity:.6}
+.ndate input.dpin{width:100%;box-sizing:border-box}
+.hint.ex .exl{display:block;white-space:nowrap}
+.hint.ex.wrap .exl{white-space:normal}
+.mbar-pv .pvt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mbar-pv .pvt [data-pvn]{transition:opacity .15s ease}
+.pvtog.short{padding:10px 12px;margin:-10px -12px -10px -17px;flex:none;font-size:13px}
+.fcsum .pvlist td{transition:opacity .25s ease}
+.fcsum .pvlist.off td{opacity:.4;text-decoration:line-through}
+[data-pvnote]{transition:opacity .15s ease}
+@media (max-width:360px){.mbar-pv{font-size:12px;gap:6px;padding:8px 10px}}

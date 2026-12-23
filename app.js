@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.29';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.30';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -391,6 +391,17 @@ function cumulBefore(k) {
   return { esp, cb };
 }
 
+/* ---------- typographie : espace insécable avant : ; ! ? € % » et après « (rien ne se retrouve seul à la ligne) ---------- */
+const NBSP_TEST = / [:;!?€%»]|« /, NBSP_RE = / ([:;!?€%»])|(«) /g;
+function fixNbsp(root) {
+  if (root.nodeType === 3) { if (NBSP_TEST.test(root.data) && !root.parentNode?.closest?.('script,style,textarea')) root.data = root.data.replace(NBSP_RE, (m, a, b) => a ? '\u00a0' + a : b + '\u00a0'); return; }
+  if (root.nodeType !== 1 || root.closest('script,style,textarea')) return;
+  const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) if (NBSP_TEST.test(n.data)) n.data = n.data.replace(NBSP_RE, (m, a, b) => a ? '\u00a0' + a : b + '\u00a0');
+}
+new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) fixNbsp(n); }).observe(document.body, { childList: true, subtree: true });
+fixNbsp(document.body);
+
 /* ---------- solde prévisionnel ----------
    = l'argent réel d'aujourd'hui, plus ou moins tout ce qui est noté d'aujourd'hui à la fin du mois regardé :
    récurrents et opérations à venir, prévus datés d'aujourd'hui ou plus tard. Un prévu dont la date est passée n'y compte plus
@@ -423,8 +434,9 @@ function forecast(k, withPv = FC.pv) {
   r.show = r.nPv + r.nFut > 0;
   return r;
 }
-const pvTogLabel = () => FC.pv ? 'Retirer les prévus' : 'Compter les prévus';
-const pvTogHtml = () => `<button type="button" class="pvtog" data-pvtog aria-pressed="${!FC.pv}">${pvTogLabel()}</button>`;
+const pvTogLabel = short => short ? (FC.pv ? 'Retirer' : 'Compter') : FC.pv ? 'Retirer les prévus' : 'Compter les prévus';
+const pvTogHtml = short => `<button type="button" class="pvtog${short ? ' short' : ''}" data-pvtog ${short ? 'data-short="1" ' : ''}aria-pressed="${!FC.pv}" aria-label="${FC.pv ? 'Retirer les prévus du prévisionnel' : 'Compter les prévus dans le prévisionnel'}">${pvTogLabel(short)}</button>`;
+const pvCountTxt = n => FC.pv ? `avec ${n} prévu${n > 1 ? 's' : ''}` : 'sans les prévus';
 // « Retirer / Compter les prévus » : les montants glissent vers leur nouvelle valeur, rien d'autre ne bouge
 function rollMoney(el, from, to) {
   if (!el) return;
@@ -441,9 +453,19 @@ function rollMoney(el, from, to) {
 function bindPvTog(root, k) {
   $$('[data-pvtog]', root).forEach(b => b.addEventListener('click', e => {
     e.stopPropagation();
-    const old = forecast(k); FC.pv = !FC.pv; const nw = forecast(k);
-    for (const x of ['esp', 'cb', 'all']) $$(`[data-fc="${x}"]`).forEach(el => rollMoney(el, old[x], nw[x]));
-    $$('[data-pvtog]').forEach(t => { t.style.opacity = '0'; setTimeout(() => { t.textContent = pvTogLabel(); t.setAttribute('aria-pressed', String(!FC.pv)); t.style.opacity = ''; }, 150); });
+    const hasP = !!$('[data-fcp]');
+    const old = forecast(k), oldP = hasP ? forecast(prevK(k)) : null;
+    FC.pv = !FC.pv;
+    const nw = forecast(k), nwP = hasP ? forecast(prevK(k)) : null;
+    for (const x of ['esp', 'cb', 'all']) {
+      $$(`[data-fc="${x}"]`).forEach(el => rollMoney(el, old[x], nw[x]));
+      if (hasP) $$(`[data-fcp="${x}"]`).forEach(el => rollMoney(el, oldP[x], nwP[x]));
+    }
+    $$('.pvlist').forEach(r => r.classList.toggle('off', !FC.pv));
+    const swap = (el, txt) => { el.style.opacity = '0'; setTimeout(() => { el.textContent = txt; el.style.opacity = ''; }, 150); };
+    $$('[data-pvnote]').forEach(n => swap(n, FC.pv ? 'Pas encore arrivés.' : 'Retirés du calcul.'));
+    $$('[data-pvn]').forEach(n => swap(n, pvCountTxt(Number(n.dataset.pvn))));
+    $$('[data-pvtog]').forEach(t => { swap(t, pvTogLabel(!!t.dataset.short)); t.setAttribute('aria-pressed', String(!FC.pv)); t.setAttribute('aria-label', FC.pv ? 'Retirer les prévus du prévisionnel' : 'Compter les prévus dans le prévisionnel'); });
   }));
 }
 
@@ -1810,7 +1832,7 @@ function upcomingItems() {
       } else if (date <= in30) soon.push(it);
     }
   }
-  // prévus dont la date est passée (ou aujourd'hui) : à confirmer
+  // prévus datés d'aujourd'hui : à confirmer (dès demain, ils passent dans la cloche)
   const todo = [];
   for (const [k, mo] of Object.entries(S.months)) {
     if (k > todayK()) continue;
@@ -1818,7 +1840,7 @@ function upcomingItems() {
     for (const [id, o] of Object.entries(mo.ops || {})) {
       if (!o.pr) continue;
       const date = new Date(y, m - 1, o.j);
-      if (date <= today) todo.push({ id, ...o, kind: 'op', k, date, star: !!o.s, todo: true });
+      if (date.getTime() === today.getTime()) todo.push({ id, ...o, kind: 'op', k, date, star: !!o.s, todo: true });
     }
   }
   todo.sort((a, b) => a.date - b.date);
@@ -1995,8 +2017,9 @@ function viewTable(app, arg) {
     const fin = { esp: cu.esp + t.esp.diff + t.add.esp, cb: cu.cb + t.cb.diff + t.add.cb };
     const nPv = list.filter(o => o.pr).length, nFut = list.filter(o => o.fut).length, futAll = list.every(o => !o.fut || o.kind === 'rec');
     // prévus : ceux d'aujourd'hui ou plus tard comptent dans le prévisionnel ; ceux dont la date est passée attendent dans la cloche
-    const pvOn = list.filter(o => pvCounts(o, k)), pvLate = list.filter(o => o.pr && !pvCounts(o, k));
-    const tPv = totalsOf(pvOn.length ? pvOn : pvLate, true), tFut = totalsOf(list.filter(o => o.fut), true);
+    // prévisionnel : les prévus d'aujourd'hui ou plus tard ; ceux dont la date est passée sont seulement dans la cloche
+    const pvOn = list.filter(o => pvCounts(o, k));
+    const tPv = totalsOf(pvOn, true), tFut = totalsOf(list.filter(o => o.fut), true);
     const fc = forecast(k);
     const finP = { esp: fc.esp, cb: fc.cb };
     const cell = v => `<td class="${cls(v)}">${esc(money(v))}</td>`;
@@ -2020,10 +2043,23 @@ function viewTable(app, arg) {
         ${cumulRow}
         ${(list.adds || []).map(a => `<tr><th>${esc(a.n)} ajouté le ${a.j}<div class="note">Son solde ce jour-là : ni gain ni perte.</div></th>${cell(a.e ? a.v : 0)}${cell(a.e ? 0 : a.v)}${cell(a.v)}</tr>`).join('')}
         <tr class="final"><th>Solde fin de mois</th>${cell(fin.esp)}${cell(fin.cb)}${cell(fin.esp + fin.cb)}</tr>
-        ${nPv ? `<tr class="pvrow"><th>${pvOn.length ? `Prévus (${pvOn.length})<div class="note">Pas encore arrivés, pas comptés au-dessus.${pvLate.length ? ` Et ${pvLate.length} à régler dans la cloche.` : ''}</div>` : `Prévus à régler (${pvLate.length})<div class="note">Leur date est passée : ils ne comptent nulle part. À régler dans la cloche.</div>`}</th>${cell(tPv.esp.diff)}${cell(tPv.cb.diff)}${cell(tPv.all.diff)}</tr>` : ''}
-        ${nFut ? `<tr class="pvrow fut"><th>${futAll ? 'Récurrents à venir' : 'À venir'} (${nFut})<div class="note">Comptés le jour où ils passent.</div></th>${cell(tFut.esp.diff)}${cell(tFut.cb.diff)}${cell(tFut.all.diff)}</tr>` : ''}
-        ${fc.show ? `<tr class="pvrow final"><th>Solde prévisionnel${fc.nPv ? `<div class="pvl">${pvTogHtml()}</div>` : `<div class="note">Quand ${fc.recOnly ? 'les récurrents à venir passent' : 'les opérations à venir passent'}.</div>`}</th>${fcCell('esp', finP.esp)}${fcCell('cb', finP.cb)}${fcCell('all', finP.esp + finP.cb)}</tr>` : ''}
       </tbody></table></div>
+      ${fc.show ? (() => {
+        // l'addition se lit de haut en bas : point de départ + prévus + à venir = solde prévisionnel
+        const fromPrev = fcCumul() && k > todayK() && k > (S.profile.debut || '2027-01');
+        const p0 = fromPrev ? forecast(prevK(k)) : null;
+        const pCell = (x, v) => `<td class="${cls(v)}" data-fcp="${x}">${esc(money(v))}</td>`;
+        const first = fromPrev ? `<tr><th>Prévisionnel de ${esc(MOIS[kParts(prevK(k))[1] - 1].toLowerCase())}</th>${pCell('esp', p0.esp)}${pCell('cb', p0.cb)}${pCell('all', p0.all)}</tr>`
+          : `<tr><th>Solde fin de mois</th>${cell(fin.esp)}${cell(fin.cb)}${cell(fin.esp + fin.cb)}</tr>`;
+        return `<div class="secth">Prévisionnel</div><div class="card tcard"><table class="sum fcsum">
+      <thead><tr><th></th><th>Espèces</th><th>Compte</th><th>Total</th></tr></thead>
+      <tbody>
+        ${first}
+        ${pvOn.length ? `<tr class="pvrow pvlist ${FC.pv ? '' : 'off'}"><th>Prévus (${pvOn.length})<div class="note" data-pvnote>${FC.pv ? 'Pas encore arrivés.' : 'Retirés du calcul.'}</div></th>${cell(tPv.esp.diff)}${cell(tPv.cb.diff)}${cell(tPv.all.diff)}</tr>` : ''}
+        ${nFut ? `<tr class="pvrow fut"><th>${futAll ? 'Récurrents à venir' : 'À venir'} (${nFut})<div class="note">Comptés le jour où ils passent.</div></th>${cell(tFut.esp.diff)}${cell(tFut.cb.diff)}${cell(tFut.all.diff)}</tr>` : ''}
+        <tr class="pvrow final"><th>Solde prévisionnel${fc.nPv ? `<div class="pvl">${pvTogHtml()}</div>` : `<div class="note">Quand ${fc.recOnly ? 'les récurrents à venir passent' : 'les opérations à venir passent'}.</div>`}</th>${fcCell('esp', finP.esp)}${fcCell('cb', finP.cb)}${fcCell('all', finP.esp + finP.cb)}</tr>
+      </tbody></table></div>`;
+      })() : ''}
       <div class="secth">Détails</div><div class="card tcard"><table class="sum details">
       <thead><tr><th></th><th>Espèces</th><th>Compte</th><th>Total</th></tr></thead>
       <tbody>
@@ -2059,7 +2095,7 @@ function viewTable(app, arg) {
           <tr><th>Cagnotte</th>${cell(fin.esp)}${cell(fin.cb)}${cell(solde)}</tr>
         </tbody></table>
       </div>
-      ${fc.nPv ? `<div class="mbar-pv"><i class="dot" style="background:var(--yellow)"></i>Prévisionnel : <b data-fc="all">${esc(money(finP.esp + finP.cb))}</b> · ${fc.nPv} prévu${fc.nPv > 1 ? 's' : ''}</div>` : ''}
+      ${fc.nPv ? `<div class="mbar-pv"><i class="dot" style="background:var(--yellow)"></i><span class="pvt">Prévisionnel : <b data-fc="all">${esc(money(finP.esp + finP.cb))}</b> · <span data-pvn="${fc.nPv}">${pvCountTxt(fc.nPv)}</span> · </span>${pvTogHtml(true)}</div>` : ''}
       <button type="button" class="mbar-main" aria-expanded="${barOpen}" aria-label="Détail du mois">
         <span><small>Pertes</small><b class="${t.all.dep ? 'neg' : ''}">${esc(money(t.all.dep))}</b></span>
         <span><small>Gains</small><b class="${t.all.gain ? 'pos' : ''}">${esc(money(t.all.gain))}</b></span>
@@ -2067,6 +2103,7 @@ function viewTable(app, arg) {
         <span><small>Cagnotte</small><b class="${cls(solde)}">${esc(money(solde))}</b></span>
       </button>`;
     $('#mbar .mbar-main').addEventListener('click', () => { barOpen = !barOpen; draw(); });
+    bindPvTog($('#mbar'), k);
   }
 
   $('#tw').addEventListener('click', e => {
@@ -2781,7 +2818,7 @@ function drawUpcoming(el, mode = 'all') {
       <button type="button" class="upc-star" data-star="${esc(it.id)}" data-k="${it.k}" aria-label="${it.star ? 'Retirer des épinglés' : 'Épingler'}">${it.star ? ICON.starF : ICON.star}</button>
       <span class="in"><button type="button" class="upc-main tx" data-open="${esc(it.id)}" data-k="${it.k}">
         <b>${esc(it.m || 'Sans motif')}</b>
-        <span>${it.todo ? `Prévu le ${it.date.getDate()} ${esc(MOIS_C[it.date.getMonth()])} · touche pour confirmer` : `${esc(dayLbl(it.date))}${it.pr ? ' · prévu' : ''}${it.kind === 'rec' ? ' · récurrent' : ''}`}</span></button>
+        <span>${it.todo ? "Prévu aujourd'hui · touche pour confirmer" : `${esc(dayLbl(it.date))}${it.pr ? ' · prévu' : ''}${it.kind === 'rec' ? ' · récurrent' : ''}`}</span></button>
       <span class="val ${it.pr ? 'pv' : MOVE(it.p) ? 'ret' : cls(it.v)}">${esc(MOVE(it.p) ? money(it.v) : signed(it.v))}</span></span></div>`;
   const MAX = 3;
   const head = (title, n, which) => `<div class="sect"><h3>${title}</h3>${n > MAX ? `<button type="button" class="upc-more" data-all="${which}">Voir tout (${n})</button>` : ''}</div>`;
@@ -3191,6 +3228,19 @@ function viewDepart(app) {
   draw();
   return () => { if (!document.activeElement?.closest?.('.depart')) draw(); };
 }
+// exemple : une phrase par ligne ; la police se réduit un peu pour tenir, et sur un écran trop étroit on ne coupe qu'après une virgule
+function fitEx() {
+  const p = $('#cumEx'); if (!p) return;
+  const lines = $$('.exl', p);
+  p.classList.remove('wrap');
+  for (let fs = 13; fs >= 11; fs -= 0.5) {
+    p.style.fontSize = fs + 'px';
+    if (lines.every(l => l.scrollWidth <= p.clientWidth + 0.5)) return;
+  }
+  p.classList.add('wrap');
+}
+window.addEventListener('resize', () => requestAnimationFrame(fitEx));
+
 // Réglages › Récurrents : une page de réglages (la liste des récurrents reste dans la barre du bas)
 function viewCumul(app) {
   const draw = () => {
@@ -3199,8 +3249,10 @@ function viewCumul(app) {
       <header class="top big"><div class="tt"><a href="#/reglages" class="back">${ICON.chevR}<span>Réglages</span></a><h1 class="large">Récurrents</h1></div><div class="acts"><span class="syncslot"></span></div></header>
       ${banner()}
       <div class="list mt"><div class="row"><span class="in"><span class="tx"><b>Cumuler d'un mois à l'autre</b><span class="wrap">Le solde prévisionnel de chaque mois tient compte des mois d'avant.</span></span><button type="button" class="toggle ${on ? 'on' : ''}" id="cumTog" role="switch" aria-checked="${on}" aria-label="Cumuler d'un mois à l'autre"></button></span></div></div>
-      <p class="hint ex">Exemple avec 1 000 € en janvier et 100 € de récurrents par mois :<br>Activé : janvier 1 000 €, février 900 €, mars 800 €, avril 700 €.<br>Désactivé : janvier 1 000 €, février 900 €, mars 900 €, avril 900 €.</p>
+      <p class="hint ex" id="cumEx">${['Exemple avec 1 000 € en janvier et 100 € de récurrents par mois :', 'Activé : janvier 1 000 €, février 900 €, mars 800 €, avril 700 €.', 'Désactivé : janvier 1 000 €, février 900 €, mars 900 €, avril 900 €.']
+        .map(t => `<span class="exl">${esc(t.replace(/ /g, '\u00a0').replace(/,\u00a0/g, ', '))}</span>`).join('')}</p>
     </div>`;
+    fitEx();
     $('#cumTog', app).addEventListener('click', e => {
       const b = e.currentTarget, nowOn = !b.classList.contains('on');
       b.classList.toggle('on', nowOn); b.setAttribute('aria-checked', String(nowOn));
@@ -3246,8 +3298,8 @@ function viewNotifs(app) {
     else {
       const [y, m] = kParts(k), iso = `${y}-${pad(m)}-${pad(op.j)}`;
       openSheet(`<h2>Changer la date</h2><p class="sub">${esc(op.m || 'Sans motif')} · ${esc(MOVE(op.p) ? money(op.v) : signed(op.v))}</p>
-        <div class="form"><div class="drow"><span class="quick"><button type="button" data-nd="0">Aujourd'hui</button><button type="button" data-nd="-1">Demain</button></span></div>
-        <div class="drow dt"><input type="text" readonly inputmode="none" class="dpin" id="nD" placeholder="Choisir" aria-label="Date" value="${iso}"></div></div>
+        <div class="form ndate"><div class="nquick"><button type="button" data-nd="0">Aujourd'hui</button><button type="button" data-nd="-1">Demain</button></div>
+        <input type="text" readonly inputmode="none" class="dpin" id="nD" placeholder="Choisir" aria-label="Date" value="${iso}"></div>
         <div class="btnrow"><button class="btn" data-close>Annuler</button><button class="btn primary" id="nSave">Enregistrer</button></div>`, p => {
         $$('[data-nd]', p).forEach(x => x.addEventListener('click', () => { const d2 = now(); d2.setDate(d2.getDate() - Number(x.dataset.nd)); $('#nD', p).value = isoDate(d2); $('#nD', p).dispatchEvent(new Event('change', { bubbles: true })); }));
         $('#nSave', p).addEventListener('click', () => {
