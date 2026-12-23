@@ -1,8 +1,9 @@
 // Garde l'appli disponible même sans réseau (dans la rue, dans le métro…), et la met à jour toute seule.
 // Une version = un cache complet. La nouvelle version n'est utilisée qu'une fois TOUS ses fichiers téléchargés :
 // si le réseau coupe en route, l'ancienne continue de marcher, sans jamais mélanger deux versions.
-const VERSION = 'v1.28';
-const CACHE = 'budget-' + VERSION;
+const VERSION = 'v1.29';
+const BUILD = 2;   // 2e zip portant le même numéro : nom de cache différent, la mise à jour se fait quand même
+const CACHE = 'budget-' + VERSION + '.' + BUILD;
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png'];
 
