@@ -1176,12 +1176,14 @@ html.dark .chart.b-doux .cd i{box-shadow:inset 0 1px 0 rgba(255,255,255,.30),ins
 .empty.upe p{margin:0 0 6px}
 .empty.upe .tlink{padding:6px 0}
 
-/* v1.36 : « À venir » : la page entière défile */
-.homeview.upfull>header,.homeview.upfull>.banner,.homeview.upfull>.amb{will-change:transform}
+/* v1.37 : « À venir » : la page entière défile, le haut de page est dans la liste */
 .homeview.upfull>header,.homeview.upfull>.banner{z-index:3}
 .homeview.upfull .pager{margin-top:var(--hm);padding-top:var(--hh);z-index:1}
 .homeview.upfull .pager>.pg:first-child{margin-top:calc(-1 * var(--hh))}
-.homeview.upfull .home.p0 .upscroll{padding-top:calc(4px + var(--hh))}
+.homeview.upfull .home.p0 .upscroll{padding-top:0}
+.upclone{position:relative;flex:none;visibility:hidden;margin-bottom:4px;pointer-events:none}
+.homeview.upcl .upclone{visibility:visible;pointer-events:auto}
+.upclone .syncslot{visibility:hidden}
 
 .tbar3{margin:-4px 4px 10px}
 .tfut{display:inline-flex;align-items:center;gap:6px;background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);border:0;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:500;font-family:inherit;-webkit-tap-highlight-color:transparent;transition:background-color .2s}
@@ -1191,3 +1193,27 @@ html.dark .chart.b-doux .cd i{box-shadow:inset 0 1px 0 rgba(255,255,255,.30),ins
 .tools.an{padding-bottom:var(--sumh,200px)}
 @media (min-width:900px){.tools.an{padding-bottom:40px}}
 .tools.tmain>.list:first-of-type{margin-top:26px}
+
+/* ================= v1.37 : roulette ================= */
+/* la bande de l'heure prend la couleur du voile : tout est uni jusqu'en haut, à l'ouverture comme au repli */
+#topfill{transition:background-color .42s cubic-bezier(.22,1,.36,1)}
+body.gwon #topfill{background-color:var(--bg);z-index:96}
+body[data-view="home"].gwon #topfill{background-color:color-mix(in srgb,var(--amb) 86%,var(--bg))}
+html.dark body.gwon #topfill{background-color:color-mix(in srgb,var(--bg) 84%,#000)}
+html.dark body[data-view="home"].gwon #topfill{background-color:color-mix(in srgb,var(--amb) 84%,#000)}
+/* fond de verre arrondi derrière les mots, trait très fin entre chaque choix */
+.gwpl{position:absolute;opacity:0;border-radius:24px;overflow:hidden;will-change:transform,opacity;
+  background:linear-gradient(180deg,rgba(255,255,255,.66),rgba(255,255,255,.48));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.9),inset 0 0 0 .5px rgba(255,255,255,.65),0 1px 2px rgba(0,0,0,.05),0 10px 34px rgba(0,0,0,.13)}
+html.dark .gwpl{background:linear-gradient(180deg,rgba(72,72,78,.62),rgba(44,44,48,.58));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14),inset 0 0 0 .5px rgba(255,255,255,.08),0 10px 34px rgba(0,0,0,.4)}
+.gwsep{position:absolute;left:16px;right:16px;top:0;height:1px;margin-top:-.5px;background:color-mix(in srgb,var(--ink) 13%,transparent);transform-origin:50% 50%}
+@media (min-resolution:2dppx){.gwsep{height:.5px;margin-top:-.25px}}
+/* petit signe : il y a d'autres choix plus haut / plus bas ; il s'efface arrivé au bout */
+.gwmore{position:absolute;left:50%;width:22px;height:8px;margin-left:-11px;opacity:0;transition:opacity .25s ease;pointer-events:none;
+  background:color-mix(in srgb,var(--ink) 38%,transparent);
+  -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 8'%3E%3Cpath d='M2 1.5l9 5 9-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat;
+          mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 8'%3E%3Cpath d='M2 1.5l9 5 9-5' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/contain no-repeat}
+.gwmore.dn{bottom:4px}
+.gwmore.up{top:4px;transform:rotate(180deg)}
+.gwmore.on{opacity:1}

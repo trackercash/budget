@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.36';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.37';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -1554,9 +1554,9 @@ function glassWheel(anchor, items, idx, opts) {
   let left = LEFT ? ax : Math.max(12, Math.min(vw - W - 12, ax - W / 2));
   const pre = opts.pre ? `<small>${esc(opts.pre)}</small>` : '';
   const ov = document.createElement('div'); ov.id = 'gw';
-  ov.innerHTML = `<div class="gwbg"></div><div class="gw" role="listbox">${items.map((x, i) => `<div class="gwi ${x.c || ''}" role="option" data-i="${i}"><span>${x.dot ? `<i class="adot" style="background:${x.dot}"></i>` : ''}<b class="gwt">${esc(x.t)}</b></span></div>`).join('')}</div>`;
+  ov.innerHTML = `<div class="gwbg"></div><div class="gwpl" aria-hidden="true">${items.slice(1).map(() => '<i class="gwsep"></i>').join('')}<i class="gwmore up"></i><i class="gwmore dn"></i></div><div class="gw" role="listbox">${items.map((x, i) => `<div class="gwi ${x.c || ''}" role="option" data-i="${i}"><span>${x.dot ? `<i class="adot" style="background:${x.dot}"></i>` : ''}<b class="gwt">${esc(x.t)}</b></span></div>`).join('')}</div>`;
   document.body.append(ov);
-  const gw = $('.gw', ov), rows = [...gw.children], bg = $('.gwbg', ov);
+  const gw = $('.gw', ov), rows = [...gw.children], bg = $('.gwbg', ov), pl = $('.gwpl', ov), seps = [...pl.querySelectorAll('.gwsep')], mUp = $('.gwmore.up', pl), mDn = $('.gwmore.dn', pl);
   Object.assign(gw.style, { left: left + 'px', top: top + 'px', width: W + 'px', height: H + 'px' });
   // les mots de la roulette ont la taille du mot du bouton : repliés, ils sont à l'échelle 1, donc identiques à lui
   const FS = screenFS(); let K = 18 / FS;
@@ -1572,6 +1572,10 @@ function glassWheel(anchor, items, idx, opts) {
   if (LEFT) {   // la pastille de la roulette a exactement la taille et l'écart de celle du bouton
     gw.classList.add('left');
   }
+  { const PW = LEFT ? Math.min(vw - left + 16 - 8, Math.max(160, mw * K * 1.06 + 44)) : Math.min(vw - 24, Math.max(196, mw * K * 1.1 + 64));
+    const px = LEFT ? left - 18 : Math.max(12, Math.min(vw - 12 - PW, left + W / 2 - PW / 2));
+    Object.assign(pl.style, { left: px + 'px', top: (top - 8) + 'px', width: PW + 'px', height: (H + 16) + 'px' });
+    pl.__x = px; pl.style.transformOrigin = `${(ax - px).toFixed(1)}px ${(ay - top + 8).toFixed(1)}px`; }
   // nom trop long : un peu plus petit, puis sur deux lignes
   if (!LEFT) rows.forEach(r => { const t = r.lastChild; if (t.scrollWidth > r.clientWidth - 24) { r.classList.add('sm'); if (t.scrollWidth > r.clientWidth - 24) r.classList.add('two'); } });
   // repliée, chaque mot a la taille du mot du bouton : il en sort et y rentre sans changer de taille
@@ -1591,9 +1595,8 @@ function glassWheel(anchor, items, idx, opts) {
     if (!opts.wrapCopy && t.scrollWidth > t.clientWidth + 1) {
       const gfs = parseFloat(getComputedStyle(g).fontSize) || FS, wb = (rect.width / (tfs / gfs)).toFixed(2) + 'px';
       Object.assign(g.style, { display: 'inline-block', verticalAlign: 'top', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: 'none' });
-      if (closing) {   // repli : le nom se recoupe pendant qu'il rentre
-        g.style.maxWidth = (g.scrollWidth + 1) + 'px'; void g.offsetWidth;
-        g.style.transition = 'max-width .42s cubic-bezier(.3,.7,.2,1)'; g.style.maxWidth = wb;
+      if (closing) {   // repli : le nom est déjà coupé, à la largeur du bouton, dès le départ
+        g.style.maxWidth = wb;
       } else {         // ouverture : il part coupé, puis s'allonge
         g.style.maxWidth = wb; void g.offsetWidth;
         requestAnimationFrame(() => requestAnimationFrame(() => { g.style.transition = 'max-width .36s cubic-bezier(.2,.8,.2,1)'; g.style.maxWidth = (g.scrollWidth + 1) + 'px'; }));
@@ -1621,8 +1624,20 @@ function glassWheel(anchor, items, idx, opts) {
     return { o, tf: `translate(${(dx + ox).toFixed(2)}px,${(c + d * ROW * sv - ROW / 2).toFixed(2)}px) scale(${sc.toFixed(4)})` };
   };
   const bgAt = sv => Math.min(1, sv * 1.15);
+  // le verre : arrive après le départ des mots, repart avant qu'ils rentrent dans la bulle
+  const plAt = sv => { const o = Math.max(0, Math.min(1, (sv - 0.18) / 0.62)); return { o, tf: `scale(${(0.9 + 0.1 * Math.min(1, sv)).toFixed(4)})` }; };
+  // un trait entre deux choix, qui défile avec eux
+  const sepAt = (i, sv, pv) => {
+    const d = i + 0.5 - pv, ad = Math.abs(d), c0 = ay - top, c = c0 + (H / 2 - c0) * sv;
+    const o = ad > (VIS - 1) / 2 + 0.05 ? 0 : Math.max(0, 1 - ad * 0.25);
+    return { o, tf: `translateY(${(8 + c + d * ROW * sv).toFixed(2)}px)` };
+  };
+  const R = (VIS - 1) / 2, more = () => { mUp.classList.toggle('on', pos > R + 0.4); mDn.classList.toggle('on', (n - 1) - pos > R + 0.4); };
   const paint = () => {
     bg.style.opacity = bgAt(s).toFixed(3);
+    { const p = plAt(s); pl.style.opacity = p.o.toFixed(3); pl.style.transform = p.tf; }
+    seps.forEach((e, i) => { const st = sepAt(i, s, pos); e.style.opacity = st.o.toFixed(3); e.style.transform = st.tf; });
+    more();
     for (let i = 0; i < n; i++) {
       const r = rows[i], st = rowAt(i, s, pos);
       if (!st.tf) { r.style.opacity = 0; r.style.visibility = 'hidden'; continue; }
@@ -1644,15 +1659,20 @@ function glassWheel(anchor, items, idx, opts) {
   const foldTo = (to, ms, pT, then, ez = ease) => {
     stopFold();
     const from = s, pF = pos, N = 24, t0 = performance.now();
-    const kf = rows.map(() => []), bk = [];
+    const kf = rows.map(() => []), bk = [], pk = [], sk = seps.map(() => []);
+    if (to === 0) { mUp.classList.remove('on'); mDn.classList.remove('on'); }
     for (let j = 0; j <= N; j++) {
       const k = j / N, e = ez(k), sv = from + (to - from) * e, pv = pT == null ? pF : pF + (pT - pF) * e;
       rows.forEach((r, i) => { const st = rowAt(i, sv, pv); let o = st.o; if (i === xf) o *= to === 0 ? (k < 0.62 ? 1 : Math.max(0, 1 - (k - 0.62) / 0.3)) : Math.min(1, k / 0.3);
         kf[i].push({ offset: k, opacity: o, transform: st.tf || 'translate(0,-999px)' }); });
       bk.push({ offset: k, opacity: bgAt(sv) });
+      const p = plAt(sv); pk.push({ offset: k, opacity: p.o, transform: p.tf });
+      seps.forEach((e, i) => { const st = sepAt(i, sv, pv); sk[i].push({ offset: k, opacity: st.o, transform: st.tf }); });
     }
     rows.forEach((r, i) => { if (kf[i].some(f => f.opacity > 0)) r.style.visibility = ''; });
     const anims = rows.map((r, i) => r.animate(kf[i], { duration: ms, easing: 'linear', fill: 'forwards' }));
+    anims.push(pl.animate(pk, { duration: ms, easing: 'linear', fill: 'forwards' }));
+    seps.forEach((e, i) => anims.push(e.animate(sk[i], { duration: ms, easing: 'linear', fill: 'forwards' })));
     anims.push(bg.animate(bk, { duration: ms, easing: 'linear', fill: 'forwards' }));
     const me = fold = { anims, t0, ms, from, to, pF, pT, ez };
     if (xf >= 0) {   // le mot du bouton (sur deux lignes) s'efface au départ / revient à l'arrivée, en même temps
@@ -1727,7 +1747,7 @@ function glassWheel(anchor, items, idx, opts) {
   ov.addEventListener('pointerdown', e => {
     if (opts.hold && !done && performance.now() - opened < 400) return;
     e.preventDefault();
-    if (!gw.contains(e.target)) { d = { out: true }; return; }
+    if (!gw.contains(e.target) && !pl.contains(e.target)) { d = { out: true }; return; }
     takeOver(); cancelAnimationFrame(anim); d = { y0: e.clientY, p0: pos, moved: false, s: [[performance.now(), e.clientY]] };
     try { ov.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
   });
@@ -2135,35 +2155,73 @@ function tipShow(t, done) {
   requestAnimationFrame(() => { place(); requestAnimationFrame(() => g.classList.remove('wait')); });
 }
 
-/* v1.36 : place gardée sous les listes des Outils = hauteur réelle de la bulle du bas */
+/* v1.37 : place gardée sous les listes des Outils = hauteur réelle de la bulle du bas */
 const sumRO = window.ResizeObserver ? new ResizeObserver(es => { for (const e of es) { const b = e.target, pg = b.closest('.tools'); if (!pg) continue; const r = b.getBoundingClientRect(); pg.style.setProperty('--sumh', Math.ceil(window.innerHeight - r.top + 16) + 'px'); } }) : null;
 new MutationObserver(() => { $$('.tools .tsum').forEach(b => { if (!b.__ro && sumRO) { b.__ro = 1; sumRO.observe(b); } }); }).observe(document.getElementById('app') || document.body, { childList: true, subtree: true });
 
-/* v1.36 : page « À venir » : toute la page défile, le haut (date, Mon budget, boutons) monte avec la liste */
+/* v1.37 : page « À venir » : le haut de page (date, Mon budget, boutons, bandeau) est recopié en tête de la liste.
+   La liste défile toute seule (défilement du système, rebond compris) : tout bouge d'un seul bloc, sans calcul pendant le geste.
+   Sur la page À venir posée, la copie remplace le vrai haut ; pendant un glissement vers la saisie, le vrai haut revient. */
 function upFull() {
   const hv = $('.homeview'), pager = $('#pager'), sc = $('#upPage .upscroll');
-  if (!hv || !pager || !sc || isDesk() || hv.__up) return;
-  hv.__up = 1;
-  const tops = () => [...hv.children].filter(e => e !== pager && !e.classList.contains('dots') && e.compareDocumentPosition(pager) & Node.DOCUMENT_POSITION_FOLLOWING);
-  const measure = () => {
+  if (!hv || !pager || !sc || isDesk()) return;
+  const tops = () => [...hv.children].filter(e => e !== pager && !e.classList.contains('amb') && !e.classList.contains('dots') && e.compareDocumentPosition(pager) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const U = hv.__up || (hv.__up = {});
+  const state = () => {
+    const s = U.sc; if (!s || !s.isConnected) return;
+    const w = pager.clientWidth || 1, p0 = Math.max(0, Math.min(1, 1 - pager.scrollLeft / w)), st = s.scrollTop;
+    const home = p0 > 0.999, cl = home || Math.abs(st) > 0.5;
+    hv.classList.toggle('upcl', cl);
+    const op = home ? 0 : cl ? 1 - p0 : 1;
+    for (const e of tops()) { const o = op >= 1 ? '' : op.toFixed(3); if (e.style.opacity !== o) e.style.opacity = o; e.style.pointerEvents = op < 0.5 ? 'none' : ''; }
+  };
+  const build = () => {
+    const s = U.sc, cp = s && $('.upclone', s); if (!cp || !hv.isConnected) return;
     hv.classList.remove('upfull'); pager.style.marginTop = '';
     const hh = pager.offsetTop, mt = parseFloat(getComputedStyle(pager).marginTop) || 0;
     hv.style.setProperty('--hh', hh + 'px'); hv.style.setProperty('--hm', (mt - hh) + 'px');
-    hv.classList.add('upfull'); move();
+    hv.classList.add('upfull');
+    const hr = hv.getBoundingClientRect();
+    cp.innerHTML = '';
+    for (const e of tops()) {
+      const c = e.cloneNode(true); c.removeAttribute('id'); c.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
+      c.style.opacity = c.style.pointerEvents = c.style.transform = '';
+      const r = e.getBoundingClientRect();
+      Object.assign(c.style, { position: 'absolute', margin: '0', top: (r.top - hr.top) + 'px', left: (r.left - hr.left) + 'px', width: r.width + 'px', height: r.height + 'px', boxSizing: 'border-box' });
+      cp.append(c);
+    }
+    cp.style.height = hh + 'px'; cp.style.marginLeft = cp.style.marginTop = '0';
+    const cr = cp.getBoundingClientRect();
+    const pgr = s.closest('.pg').getBoundingClientRect(), pr = pager.getBoundingClientRect();   // place dans sa page, quelle que soit la page affichée
+    cp.style.marginLeft = (pgr.left - cr.left + hr.left - pr.left) + 'px'; cp.style.width = hr.width + 'px';
+    cp.style.marginTop = (hr.top - (cr.top + s.scrollTop)) + 'px';
+    state();
   };
-  let raf = 0;
-  const move = () => {
-    raf = 0;
-    const hh = parseFloat(hv.style.getPropertyValue('--hh')) || 0, w = pager.clientWidth || 1;
-    const p0 = Math.max(0, 1 - pager.scrollLeft / w), y = -Math.min(sc.scrollTop, hh) * p0;
-    const tf = y ? `translate3d(0,${y.toFixed(1)}px,0)` : '';
-    for (const e of tops()) if (e.style.transform !== tf) e.style.transform = tf;
-  };
-  const ask = () => { if (!raf) raf = requestAnimationFrame(move); };
-  sc.addEventListener('scroll', ask, { passive: true });
-  pager.addEventListener('scroll', ask, { passive: true });
-  if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (hv.isConnected) measure(); else ro.disconnect(); }); tops().forEach(e => e.matches('header, .banner') && ro.observe(e)); }
-  measure();
+  if (!U.on) {   // une fois par accueil : glissement des pages, changements du haut de page, taille
+    U.on = 1;
+    pager.addEventListener('scroll', state, { passive: true });
+    let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; build(); }); };
+    const mo = new MutationObserver(later);
+    const watch = () => { mo.disconnect(); mo.observe(hv, { childList: true }); tops().forEach(e => mo.observe(e, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'href', 'aria-label', 'src'] })); };
+    U.watch = () => { watch(); later(); };
+    new MutationObserver(() => U.watch()).observe(hv, { childList: true });
+    watch();
+    if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (hv.isConnected) later(); else ro.disconnect(); }); ro.observe(hv); tops().forEach(e => ro.observe(e)); }
+  }
+  if (U.sc !== sc || !$('.upclone', sc)) {   // la liste a été redessinée : on remet la copie en tête
+    U.sc = sc;
+    const cp = document.createElement('div'); cp.className = 'upclone'; cp.setAttribute('aria-hidden', 'true');
+    sc.prepend(cp);
+    sc.addEventListener('scroll', state, { passive: true });
+    cp.addEventListener('click', e => {   // les boutons de la copie touchent les vrais
+      const t = e.target.closest('a,button'); if (!t || !cp.contains(t)) return;
+      e.preventDefault(); e.stopPropagation();
+      const path = []; for (let x = t; x !== cp; x = x.parentElement) path.unshift([...x.parentElement.children].indexOf(x));
+      let o = { children: tops() }; for (const i of path) { o = o.children[i]; if (!o) return; }
+      o.click();
+    });
+  }
+  build();
 }
 
 function viewHome(app) {
