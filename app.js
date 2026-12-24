@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.34';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.35';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -1032,11 +1032,14 @@ function askDiscard(host, close) {
   d.querySelector('[data-no]').addEventListener('click', () => d.remove());
 }
 // réduit légèrement la fenêtre si elle dépasse la hauteur de l'écran : jamais besoin de la faire défiler
-function fitSheet() {
+function fitSheet(force) {
   // fenêtre trop haute pour l'écran : la barre, le titre et la ligne de résumé restent fixes en haut, le reste défile dessous (taille normale)
   const pn = $('#sheet .panel'); if (!pn || pn.classList.contains('tall') || (typing() && pn.contains(document.activeElement))) return;
   pn.style.zoom = '';
-  if (pn.scrollHeight <= window.innerHeight * 0.94 + 1) return;
+  // hauteur vraiment visible (dans certains cadres, innerHeight est connu en retard ou trop grand)
+  const pr = document.createElement('div'); pr.style.cssText = 'position:fixed;top:0;height:100dvh;width:0;visibility:hidden'; document.body.append(pr);
+  const vis = Math.min(window.innerHeight, window.visualViewport ? window.visualViewport.height : 1e9, pr.offsetHeight || 1e9); pr.remove();
+  if (!force && !pn.dataset.tall && pn.scrollHeight <= vis * 0.94 + 1) return;
   const head = document.createElement('div'); head.className = 'shead';
   const body = document.createElement('div'); body.className = 'sbody';
   const kids = [...pn.children].filter(c => !c.classList.contains('grab'));
@@ -1263,6 +1266,7 @@ function mpHtml(id, value, min = '', max = '') {
 // toucher le bouton ouvre la roulette mois + année (comme le titre du tableau), dans sa propre couche :
 // elle s'affiche par-dessus tout, même dans une fenêtre, et n'est jamais coupée.
 function mpOpen(mp) {
+  if (mp.classList.contains('mp1')) return monthOnly(mp);
   const inp = $('input', mp), min = mp.dataset.min || '', max = mp.dataset.max || '';
   const [y0, m0] = kParts(inp.value || todayK());
   pickOpen('Choisir un mois', (b, W, close, okBtn) => {
@@ -1349,13 +1353,17 @@ Object.assign(ICON, {
   cash: SV('<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>'),
   filter: SV('<path d="M4 7h16M7 12h10M10 17h4"/>', 2.2),
   check: SV('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 2.4),
+  tools: SV('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>', 2.2),
+  target: SV('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8" fill="currentColor"/>', 2),
+  spark: SV('<path d="M12 3.5 13.9 10l6.6 2-6.6 2L12 20.5 10.1 14 3.5 12l6.6-2z"/>', 2),
+  listck: SV('<path d="m4 6.5 1.6 1.6L8.5 5M4 12.5l1.6 1.6 2.9-3.1M4 18.5l1.6 1.6 2.9-3.1M12 7h8M12 13h8M12 19h8"/>', 2),
   arrowUp: SV('<path d="M12 19V5M6 11l6-6 6 6"/>', 2.4)
 });
 
 /* ---------- barre d'onglets flottante (Accueil, Tableau, Récap, Récurrents) ---------- */
 const isDesk = () => window.matchMedia('(min-width: 900px)').matches;
 window.__desk = isDesk();
-const TABS = [['', 'Accueil', 'home'], ['tableau', 'Tableau', 'table'], ['recap', 'Récap', 'chart'], ['recurrents', 'Récurrents', 'repeat']];
+const TABS = [['', 'Accueil', 'home'], ['tableau', 'Tableau', 'table'], ['recap', 'Récap', 'chart'], ['recurrents', 'Récurrents', 'repeat'], ['outils', 'Outils', 'tools']];
 const lastK = () => { const k = sessionStorage.getItem('budget-k'); return /^\d{4}-\d{2}$/.test(k || '') ? k : todayK(); };
 const setLastK = k => sessionStorage.setItem('budget-k', k);
 function renderTabs(view) {
@@ -1475,7 +1483,7 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [view, arg] = h.split('/');
   const app = $('#app');
-  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch, depart: viewDepart, notifications: viewNotifs, cumul: viewCumul };
+  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch, depart: viewDepart, notifications: viewNotifs, cumul: viewCumul, outils: viewTools };
   const fn = views[view] || viewHome;
   document.body.dataset.view = views[view] ? view || 'home' : 'home';
   if (current.view === view && app.__nav && $('[data-view]', app)) {   // même page (ex. récap) : on change juste ce qui doit changer
@@ -1580,6 +1588,7 @@ function glassWheel(anchor, items, idx, opts) {
     const lh = parseFloat(ts.lineHeight), fs = parseFloat(ts.fontSize) || 15.5, rect = t.getBoundingClientRect();
     if (lh > 0) g.style.lineHeight = (lh / fs).toFixed(4) + 'em';   // même hauteur de ligne que le bouton
     xf = -1;
+    if (!opts.wrapCopy && t.scrollWidth > t.clientWidth + 1) { xf = k; return; }
     if (lh > 0 && rect.height > lh * z * 1.5 && !opts.wrapCopy) { xf = k; return; }
     if (lh > 0 && rect.height > lh * z * 1.5) {   // sur deux lignes dans le bouton : pareil dans la roulette
       const gfs = parseFloat(getComputedStyle(g).fontSize) || FS;
@@ -1738,6 +1747,381 @@ function glassWheel(anchor, items, idx, opts) {
   return api;
 }
 
+/* =========================================================
+   Outils (5e onglet) : Analyser, Objectifs, Et si ?
+   Objectifs gardés dans comptes._opt.obj (déjà permis par les règles) ;
+   une dépense comptée dans un objectif porte son identifiant (op.g).
+   ========================================================= */
+var OBJS = (k = todayK()) => Object.entries(S.profile.comptes?._opt?.obj || {})
+  .filter(([, o]) => o && o.n && (o.from || '0000-00') <= k).map(([id, o]) => ({ id, ...o })).sort((a, b) => (a.c || 0) - (b.c || 0));
+var objSave = patch => Promise.resolve(store.applyRaw('p', null, { comptes: { _opt: { obj: patch } } }));
+var objOps = (id, k = todayK()) => Object.entries(S.months[k]?.ops || {}).filter(([, o]) => o.g === id && !o.pr && o.v < 0).map(([oid, o]) => ({ oid, ...o })).sort((a, b) => a.j - b.j || a.c - b.c);
+var objSpent = (id, k) => objOps(id, k).reduce((s, o) => s - o.v, 0);
+var objLine = (o, k) => { const s = objSpent(o.id, k), r = o.max - s; return `${money(s)} sur ${money(o.max)}`.replace(/ (?=€)/g, '\u00a0') + (r >= 0 ? ` · il reste ${money(r)}` : ` · ${money(-r)} de trop`); };
+// le motif tapé a déjà été compté dans un objectif (ou a servi à le créer) : il est proposé tout seul
+function objMatch(m) {
+  m = (m || '').trim().toLowerCase(); if (!m) return '';
+  const ob = OBJS(); if (!ob.length) return '';
+  const hit = ob.find(o => (o.mots || []).includes(m)); if (hit) return hit.id;
+  for (let k = todayK(), i = 0; i < 3; i++, k = prevK(k)) for (const o of Object.values(S.months[k]?.ops || {})) if (o.g && (o.m || '').trim().toLowerCase() === m && ob.some(x => x.id === o.g)) return o.g;
+  return '';
+}
+var dayTxt = (k, j) => { const [y, m] = kParts(k); return `${cap(JOURS_C[wday(y, m, j)])} ${j} ${MOIS[m - 1].toLowerCase()}`; };
+var toolHead = (title, back, extra = '') => `<header class="top big"><div class="tt">${back ? `<a href="#/outils" class="back">${ICON.chevR}<span>Outils</span></a>` : ''}<h1 class="large">${esc(title)}</h1></div><div class="acts"><span class="syncslot"></span>${extra}</div></header>${banner()}`;
+// dépenses (sign -1) ou gains (1) réellement comptés dans le mois : opérations et récurrents passés, sans les mouvements entre comptes
+function toolItems(k, sign) {
+  return monthOps(k, true).filter(o => !MOVE(o.p) && !o.pr && !o.fut && Math.sign(o.v) === sign)
+    .map(o => ({ id: o.id, m: o.m || 'Sans motif', v: Math.abs(o.v), j: o.j, rec: o.kind === 'rec', dot: accOn() ? accColor(accOf(o)) : '', g: o.g }));
+}
+var tRow = (k, it, on) => `<button type="button" class="trow ${on ? 'on' : ''}" data-tid="${esc(it.id)}" aria-pressed="${on}"><span class="ttx"><b>${esc(it.m)}</b><span>${it.dot ? `<i class="adot" style="background:${it.dot}"></i>` : ''}${esc(dayTxt(k, it.j))}${it.rec ? ' · récurrent' : ''}</span></span><span class="tv">${esc(money(it.v))}</span></button>`;
+// le symbole € suit toujours le montant tapé (ou l'exemple gris quand la case est vide)
+function eurIn(inp) {
+  if (!inp || inp.parentElement.classList.contains('eurw')) return;
+  const w = document.createElement('span'); w.className = 'eurw'; inp.before(w); w.append(inp);
+  const e = document.createElement('span'); e.className = 'eur'; e.textContent = '€'; w.append(e);
+  const cv = eurIn.cv || (eurIn.cv = document.createElement('canvas').getContext('2d'));
+  const upd = () => {
+    const cs = getComputedStyle(inp); e.style.font = cs.font; e.style.lineHeight = cs.lineHeight;
+    cv.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const x = inp.offsetLeft + parseFloat(cs.paddingLeft) + parseFloat(cs.borderLeftWidth || 0) + cv.measureText(inp.value || inp.placeholder).width;
+    e.style.left = Math.round(x + 4) + 'px'; e.classList.toggle('ph', !inp.value);
+  };
+  inp.addEventListener('input', upd); requestAnimationFrame(upd);
+}
+function monthOnly(mp) {
+  const inp = $('input', mp), lo0 = mp.dataset.min || '', hi0 = mp.dataset.max || '';
+  const back = (k, n) => { let [y, m] = kParts(k); m -= n; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return mkey(y, m); };
+  const lo = lo0 || back(hi0 || todayK(), 60), hi = hi0 || back(lo, -35);
+  const items = []; for (let k = lo; k <= hi; k = nextK(k)) items.push({ v: k, t: kLabel(k) });
+  let v0 = inp.value || mp.dataset.start || todayK(); if (v0 < lo) v0 = lo; if (v0 > hi) v0 = hi;
+  pickOpen('Choisir un mois', (b, W) => {
+    const w = W(Wheel({ items, value: v0, wide: true, label: 'Mois' }));
+    b.append(wheelRow([w]));
+    return () => { const k = w.get(); inp.value = k; const sp = $('.mp-btn span', mp); if (sp) sp.textContent = kLabel(k); inp.dispatchEvent(new Event('change', { bubbles: true })); };
+  });
+}
+var TL = { k: null, sign: -1, desc: true, sel: new Set(), wi: 'dep', wsel: new Set(), wrec: new Set(), buy: '', bk: null, ok: null };
+
+function viewTools(app, arg) {
+  if (arg === 'analyser') return viewAnalyse(app);
+  if (arg === 'objectifs') return viewObjs(app);
+  if (arg === 'etsi') return viewWhatIf(app);
+  const draw = () => {
+    const k = todayK(), ob = OBJS(k), mo = MOIS[kParts(k)[1] - 1].toLowerCase();
+    app.innerHTML = `<div data-view="outils" class="scr tools">${toolHead('Outils', false)}
+      <div class="list">
+        <a class="row" href="#/outils/analyser">${ico('#007AFF', 'listck')}<span class="in"><span class="tx"><b>Analyser</b><span>Coche des dépenses, vois leur total</span></span><span class="chev">${ICON.chevR}</span></span></a>
+        <a class="row" href="#/outils/objectifs">${ico('#34C759', 'target')}<span class="in"><span class="tx"><b>Objectifs</b><span>Un maximum par mois pour ce que tu choisis</span></span><span class="chev">${ICON.chevR}</span></span></a>
+        <a class="row" href="#/outils/etsi">${ico('#FF9500', 'spark')}<span class="in"><span class="tx"><b>Et si ?</b><span>Teste une idée sans rien changer à tes chiffres</span></span><span class="chev">${ICON.chevR}</span></span></a>
+      </div>
+      ${ob.length ? `<div class="secth">Objectifs de ${mo}</div><div class="list objl">${ob.map(o => objRow(o, k)).join('')}</div>` : ''}
+    </div>`;
+  };
+  app.addEventListener('click', e => { const r = e.target.closest('[data-obj]'); if (r) objSheet(r.dataset.obj); });
+  draw(); return draw;
+}
+function objRow(o, k) {
+  const s = objSpent(o.id, k), pc = Math.min(1, s / Math.max(1, o.max)), st = s > o.max ? 'over' : pc >= 0.8 ? 'near' : '';
+  return `<button type="button" class="row objr ${st}" data-obj="${esc(o.id)}"><span class="in"><span class="tx"><b>${esc(o.n)}</b><span>${esc(objLine(o, k))}</span><span class="obar"><i style="width:${(pc * 100).toFixed(1)}%"></i></span></span><span class="chev">${ICON.chevR}</span></span></button>`;
+}
+
+/* ---------- Analyser ---------- */
+function viewAnalyse(app) {
+  if (!TL.k) TL.k = todayK();
+  const debut = S.profile.debut || '2027-01';
+  const draw = () => {
+    const k = TL.k, items = toolItems(k, TL.sign).sort((a, b) => TL.desc ? b.v - a.v : a.v - b.v);
+    for (const id of [...TL.sel]) if (!items.some(i => i.id === id)) TL.sel.delete(id);
+    const mo = MOIS[kParts(k)[1] - 1].toLowerCase();
+    app.innerHTML = `<div data-view="outils" class="scr tools an">${toolHead('Analyser', true)}
+      <div class="tbar">${mpHtml('tK', k, debut < k ? debut : k, todayK()).replace('class="mp"', 'class="mp mp1"')}${segHtml('tS', [[-1, 'Dépenses'], [1, 'Gains']], TL.sign, 'mini')}</div>
+      <div class="tbar2"><span>${items.length} ${TL.sign < 0 ? 'dépense' : 'gain'}${items.length > 1 ? 's' : ''} en ${mo}</span><button type="button" class="tsort" id="tSort">${TL.desc ? 'Plus grands d’abord' : 'Plus petits d’abord'}${ICON.updown}</button></div>
+      ${items.length ? `<div class="list tlist">${items.map(it => tRow(k, it, TL.sel.has(it.id))).join('')}</div>` : `<div class="nempty small"><p>Aucun${TL.sign < 0 ? 'e dépense' : ' gain'} en ${mo}.</p></div>`}
+      <div class="tsum" id="tSum"></div>
+    </div>`;
+    sum(items);
+    $('#tK', app).addEventListener('change', e => { TL.k = e.target.value; TL.sel.clear(); draw(); });
+    bindSeg(app, 'tS', v => { TL.sign = Number(v); TL.sel.clear(); draw(); });
+    $('#tSort', app).addEventListener('click', () => { TL.desc = !TL.desc; draw(); });
+    $$('.trow', app).forEach(r => r.addEventListener('click', () => {
+      const id = r.dataset.tid, on = !TL.sel.has(id); on ? TL.sel.add(id) : TL.sel.delete(id);
+      r.classList.toggle('on', on); r.setAttribute('aria-pressed', on); sum(items);
+    }));
+  };
+  function sum(items) {
+    const box = $('#tSum', app); if (!box) return;
+    const pick = items.filter(i => TL.sel.has(i.id)), tot = pick.reduce((s, i) => s + i.v, 0), all = items.reduce((s, i) => s + i.v, 0);
+    const word = TL.sign < 0 ? 'dépense' : 'gain';
+    if (!pick.length) { box.className = 'tsum idle'; box.innerHTML = `<p class="tsh">Touche des lignes pour les additionner.</p>`; return; }
+    const pc = all ? Math.round(tot / all * 100) : 0;
+    box.className = 'tsum';
+    box.innerHTML = `<div class="tsl"><b>${pick.length} ${word}${pick.length > 1 ? 's' : ''} : <span class="tst">${esc(money(tot))}</span></b>
+        <span>${pc} % de tes ${word}s du mois · à ce rythme, ${esc(money(tot * 12))} par an</span></div>
+      <div class="tsa"><button type="button" class="tclr" id="tClr">Tout désélectionner</button>${TL.sign < 0 ? '<button type="button" class="vpill tobj" id="tObj">En faire un objectif</button>' : ''}</div>`;
+    $('#tClr', box).addEventListener('click', () => { TL.sel.clear(); $$('.trow.on', app).forEach(r => { r.classList.remove('on'); r.setAttribute('aria-pressed', false); }); sum(items); });
+    $('#tObj', box)?.addEventListener('click', () => objNew(pick, TL.k));
+  }
+  draw();
+  return () => { if (!$('#sheet') || $('#sheet').hidden) draw(); };
+}
+
+/* ---------- créer / voir un objectif ---------- */
+function objNew(pick = [], k = todayK()) {
+  const tot = pick.reduce((s, i) => s + i.v, 0), names = [...new Set(pick.map(i => i.m.trim()))];
+  const lower = [...new Set(pick.map(i => i.m.trim().toLowerCase()))];
+  const sugName = names.length === 1 && names[0] !== 'Sans motif' ? names[0] : '';
+  const sugMax = tot ? Math.max(5, Math.floor(tot * 0.8 / 500) * 5) : '';
+  const tk = todayK(), canNow = k === tk && pick.some(i => !i.rec), nOps = pick.filter(i => !i.rec).length;
+  let other = '';
+  const mLabel = x => { const [y, m] = kParts(x); return `${MOIS[m - 1]}${y !== Number(tk.slice(0, 4)) ? ' ' + y : ''}`; };
+  openSheet(`<h2>Nouvel objectif</h2>
+    ${pick.length ? `<p class="sub">${pick.length} dépense${pick.length > 1 ? 's' : ''} sélectionnée${pick.length > 1 ? 's' : ''} : ${esc(money(tot))}</p>` : ''}
+    <div class="form objf">
+      <label class="ofl"><span>Nom</span><input id="oN" type="text" value="${esc(sugName)}" placeholder="Repas livrés, sorties…" maxlength="40"></label>
+      <label class="ofl"><span>Maximum par mois</span><input id="oM" type="text" inputmode="decimal" value="${sugMax}" placeholder="50"></label>
+      <div class="ofl"><span>Commence</span>${segHtml('oF', [['now', 'Ce mois-ci'], ['other', 'Choisir un mois']], 'now', 'ofs')}</div>
+    </div>
+    <p class="hint" id="oH"></p>
+    <div class="err" id="oErr"></div>
+    <div class="btnrow"><button class="btn" data-close>Annuler</button><button class="btn primary" id="oOk">Créer</button></div>`, p => {
+    const n = $('#oN', p), m = $('#oM', p); eurIn(m);
+    const hint = v => { $('#oH', p).textContent = v === 'now' ? `Il compte dès maintenant${canNow ? `, avec ${nOps > 1 ? `les ${nOps} dépenses sélectionnées` : 'la dépense sélectionnée'}` : ''}, puis repart à zéro le 1er de chaque mois.` : `Il compte à partir du 1er ${mLabel(other).toLowerCase()}, puis repart à zéro chaque mois.`; };
+    // « autre mois » : la roulette mois + année habituelle (un objectif se compte par mois entier)
+    const mp = document.createElement('div'); mp.className = 'mp mp1'; mp.dataset.min = nextK(tk); mp.dataset.max = (() => { let x = tk; for (let i = 0; i < 36; i++) x = nextK(x); return x; })(); mp.hidden = true;
+    mp.innerHTML = `<input type="hidden" value=""><button type="button" class="mp-btn"><span></span></button>`; p.append(mp);
+    $('input', mp).addEventListener('change', e => { other = e.target.value; $('[data-seg="oF"] [data-v="other"]', p).textContent = mLabel(other); hint('other'); });
+    // roulette refermée sans choisir (Annuler, fond, glisser) : on revient à « Ce mois-ci »
+    const pickOther = () => { mpOpen(mp); const iv = setInterval(() => { if ($('#tpov')) return; clearInterval(iv); if (!other) { fsg.set('now'); hint('now'); } }, 150); };
+    const fsg = bindSeg(p, 'oF', v => { if (v === 'other') { if (other) hint('other'); pickOther(); } else hint(v); });
+    hint('now');
+    setTimeout(() => (sugName ? m : n).focus({ preventScroll: true }), 320);
+    $('#oOk', p).addEventListener('click', () => {
+      const name = n.value.trim(), max = parseAmount(m.value) || 0;
+      if (!name) { $('#oErr', p).textContent = 'Donne-lui un nom.'; n.focus(); return; }
+      if (!(max > 0)) { $('#oErr', p).textContent = 'Indique un maximum.'; m.focus(); return; }
+      const id = 'g' + newId(), from = fsg.get() === 'now' || !other ? tk : other;
+      objSave({ [id]: { n: name, max, mots: lower.filter(x => x !== 'sans motif').slice(0, 20), from, c: Date.now() } }).then(() => {
+        if (from === tk && canNow) for (const i of pick) if (!i.rec) setOp(k, i.id, { g: id });
+        closeSheet(); TL.sel.clear();
+        toast(from === tk ? `Objectif « ${name} » créé.` : `Objectif « ${name} » créé, à partir de ${mLabel(from).toLowerCase()}.`, { label: 'Voir', fn: () => { location.hash = '#/outils/objectifs'; } });
+        if (location.hash.startsWith('#/outils')) route();
+      });
+    });
+  });
+}
+function objSheet(id, k = todayK()) {
+  const o = OBJS(k).find(x => x.id === id) || OBJS('9999-12').find(x => x.id === id); if (!o) return;
+  const started = (o.from || '0') <= k;
+  const ops = started ? objOps(id, k) : [];
+  const free = started ? toolItems(k, -1).filter(i => !i.rec && !i.g) .sort((a, b) => b.j - a.j) : [];
+  openSheet(`<h2>${esc(o.n)}</h2><p class="sub">${started ? `${esc(kLabel(k))} · ${esc(objLine(o, k))}` : `À partir de ${esc(kLabel(o.from).toLowerCase())}`}</p>
+    <div class="form objf">
+      <label class="ofl"><span>Nom</span><input id="oN" type="text" value="${esc(o.n)}" maxlength="40"></label>
+      <label class="ofl"><span>Maximum par mois</span><input id="oM" type="text" inputmode="decimal" value="${esc((o.max / 100).toFixed(2).replace('.', ',').replace(',00', ''))}"></label>
+    </div>
+    ${started ? `<div class="secth">Comptées ce mois-ci</div>
+    ${ops.length ? `<div class="list oops">${ops.map(x => `<div class="row"><span class="in"><span class="tx"><b>${esc(x.m || 'Sans motif')}</b><span>${esc(dayTxt(k, x.j))}</span></span><span class="tv">${esc(money(-x.v))}</span><button type="button" class="orm" data-orm="${esc(x.oid)}">Retirer</button></span></div>`).join('')}</div>`
+      : `<p class="hint">Aucune pour l'instant.</p>`}
+    ${free.length ? `<button type="button" class="oaddb" id="oAddB">${ICON.plus}<span>Ajouter des dépenses de ${esc(MOIS[kParts(k)[1] - 1].toLowerCase())}</span></button>` : ''}` : ''}
+    <div class="btnrow"><button class="btn danger" id="oDel">Supprimer</button><button class="btn primary" id="oOk">Enregistrer</button></div>`, p => {
+    $$('[data-orm]', p).forEach(b => b.addEventListener('click', () => { const oid = b.dataset.orm; setOp(k, oid, { g: DEL }); b.closest('.row').remove(); toast('Retirée de l’objectif.', { label: 'Annuler', fn: () => setOp(k, oid, { g: id }) }); }));
+    eurIn($('#oM', p));
+    const keep = () => ({ n: $('#oN', p).value.trim() || o.n, max: parseAmount($('#oM', p).value) || o.max });
+    $('#oAddB', p)?.addEventListener('click', () => { const v = keep(); objSave({ [id]: v }).then(() => objAddSheet(id, v.n, free, k)); });
+    $('#oOk', p).addEventListener('click', () => { objSave({ [id]: keep() }).then(() => { closeSheet(); route(); }); });
+    $('#oDel', p).addEventListener('click', () => {
+      const keep = { n: o.n, max: o.max, mots: o.mots || [], from: o.from, c: o.c };
+      objSave({ [id]: DEL }).then(() => { closeSheet(); route(); toast(`Objectif « ${o.n} » supprimé.`, { label: 'Annuler', fn: () => objSave({ [id]: keep }).then(route) }); });
+    });
+  });
+}
+function objAddSheet(id, name, free, k) {
+  const add = new Set();
+  openSheet(`<h2>Ajouter à « ${esc(name)} »</h2><p class="sub">Touche les dépenses de ${esc(MOIS[kParts(k)[1] - 1].toLowerCase())} à y compter.</p>
+    <div class="list tlist">${free.map(it => tRow(k, it, false)).join('')}</div>
+    <div class="btnrow"><button class="btn" id="aBack">Retour</button><button class="btn primary" id="aOk" disabled>Ajouter</button></div>`, p => {
+    p.dataset.tall = '1';
+    const ok = $('#aOk', p);
+    $$('.trow', p).forEach(r => r.addEventListener('click', () => {
+      const i = r.dataset.tid; add.has(i) ? add.delete(i) : add.add(i); r.classList.toggle('on', add.has(i));
+      ok.disabled = !add.size; ok.textContent = add.size ? `Ajouter (${add.size})` : 'Ajouter';
+    }));
+    $('#aBack', p).addEventListener('click', () => objSheet(id, k));
+    ok.addEventListener('click', () => {
+      for (const i of add) setOp(k, i, { g: id });
+      const n = add.size; route(); objSheet(id, k);
+      toast(`${n} dépense${n > 1 ? 's' : ''} ajoutée${n > 1 ? 's' : ''} à « ${name} ».`, { label: 'Annuler', fn: () => { for (const i of add) setOp(k, i, { g: DEL }); } });
+    });
+  });
+}
+function viewObjs(app) {
+  const draw = () => {
+    const k = todayK(), ob = OBJS(k), mo = MOIS[kParts(k)[1] - 1].toLowerCase(), k2 = nextK(k), soon = OBJS(k2).filter(o => !ob.some(x => x.id === o.id));
+    const soonHtml = soon.length ? `<div class="secth">À partir de ${MOIS[kParts(k2)[1] - 1].toLowerCase()}</div><div class="list objl">${soon.map(o => `<button type="button" class="row objr" data-obj="${esc(o.id)}"><span class="in"><span class="tx"><b>${esc(o.n)}</b><span>${esc(money(o.max))} maximum par mois</span></span><span class="chev">${ICON.chevR}</span></span></button>`).join('')}</div>` : '';
+    app.innerHTML = `<div data-view="outils" class="scr tools">${toolHead('Objectifs', true, `<button type="button" class="icb blue" id="oNew" aria-label="Nouvel objectif">${ICON.plus}</button>`)}
+      ${ob.length ? `<div class="secth">${cap(mo)}</div><div class="list objl">${ob.map(o => objRow(o, k)).join('')}</div>
+        <p class="hint">Chaque objectif repart à zéro le 1er du mois. Touche-en un pour le modifier ou voir ses dépenses.</p>${soonHtml}`
+      : soon.length ? soonHtml : `<div class="nempty small">${ICON.target}<p>Pas encore d'objectif.</p><p class="sm">Coche tes dépenses dans Analyser, puis touche « En faire un objectif ».</p><a class="vpill" href="#/outils/analyser">Analyser mes dépenses</a></div>`}
+    </div>`;
+    $('#oNew', app).addEventListener('click', () => objNew());
+  };
+  app.addEventListener('click', e => { const r = e.target.closest('[data-obj]'); if (r) objSheet(r.dataset.obj); });
+  draw(); return draw;
+}
+
+/* ---------- Et si ? ---------- */
+function viewWhatIf(app) {
+  const tk = todayK(), td = now().getDate();
+  if (!TL.buys) TL.buys = [];
+  if (TL.wi === 'dep') TL.wi = 'rec';
+  const fc = k => forecast(k).all;
+  const mName = k => { const [y, m] = kParts(k); return `${MOIS[m - 1].toLowerCase()}${y !== Number(tk.slice(0, 4)) ? ' ' + y : ''}`; };
+  const plusK = (k, n) => { for (let i = 0; i < n; i++) k = nextK(k); return k; };
+  const recs = () => Object.entries(S.profile.recurrents || {}).filter(([, r]) => r.v < 0 && !MOVE(r.p) && [...Array(12).keys()].some(i => recActive(r, plusK(tk, i))));
+  // l'écart d'un mois s'ajoute aux mois suivants quand le prévisionnel est cumulé (réglage habituel)
+  const months = (from, n, diffOf, label) => {
+    let acc = 0; const out = [];
+    for (let i = 0, k = from; i < n; i++, k = nextK(k)) { const d = diffOf(k); acc = fcCumul() ? acc + d : d; out.push({ k, a: fc(k), b: fc(k) + acc }); }
+    return out;
+  };
+  const tableSheet = (title, rows, colB) => openSheet(`<h2>${esc(title)}</h2><p class="sub">Ce qu'il te resterait à la fin de chaque mois.</p>
+    <div class="list wtab"><div class="wrow wh"><span></span><span>Sans rien changer</span><span>${esc(colB)}</span></div>
+    ${rows.map(r => `<div class="wrow"><span>${esc(cap(mName(r.k)))}</span><span class="wa">${esc(money(r.a))}</span><span class="wb ${r.b < 0 ? 'neg' : r.b > r.a ? 'pos' : ''}">${esc(money(r.b))}</span></div>`).join('')}</div>
+    <div class="btnrow"><button class="btn primary" data-close>OK</button></div>`);
+  const bubble = (on, html, clearTxt, idle) => on
+    ? `<div class="tsum" id="wSum"><div class="tsl">${html}</div><div class="tsa"><button type="button" class="tclr" id="wClr">${clearTxt}</button><button type="button" class="tclr" id="wTab">Mois par mois</button></div></div>`
+    : `<div class="tsum idle" id="wSum"><p class="tsh">${idle}</p></div>`;
+  let tab = null;
+  const draw = onlySum => {
+    const mode = TL.wi; let body = '', sum = '';
+    if (mode === 'dep') {
+      const items = toolItems(tk, -1).sort((a, b) => b.v - a.v), pick = items.filter(i => TL.wsel.has(i.id)), tot = pick.reduce((s, i) => s + i.v, 0);
+      body = `<h2 class="wq">Et si je ne les avais pas faites ?</h2><p class="wsub">Sélectionne des dépenses de ${esc(mName(tk))}.</p>
+        ${items.length ? `<div class="list tlist">${items.map(it => tRow(tk, it, TL.wsel.has(it.id))).join('')}</div>` : '<p class="hint">Aucune dépense ce mois-ci.</p>'}`;
+      sum = bubble(pick.length, `<b>Tu aurais <span class="tst">${esc(money(tot))}</span> de plus</b><span>Fin ${esc(mName(tk))} : ${esc(money(fc(tk) + tot))} au lieu de ${esc(money(fc(tk)))}</span>`, 'Tout désélectionner', 'Sélectionne des dépenses pour voir ce qu’il te resterait.');
+      tab = () => tableSheet('Sans ces dépenses', months(tk, 6, k => k === tk ? tot : 0), 'Sans ces dépenses');
+    } else if (mode === 'rec') {
+      const L = recs(), on = L.filter(([id]) => TL.wrec.has(id));
+      const diffOf = k => on.reduce((s, [, r]) => s + (recActive(r, k) && (k > tk || recDay(r, k) > td) ? -r.v : 0), 0);
+      const rows = months(tk, 12, diffOf), y = rows.reduce((s, r) => s + diffOf(r.k), 0), last = rows[rows.length - 1];
+      const word = on.length === 1 ? `« ${on[0][1].m || 'ce récurrent'} »` : `ces ${on.length} récurrents`;
+      body = `<h2 class="wq">Et si j'arrête un récurrent ?</h2><p class="wsub">Sélectionne ceux que tu arrêterais à partir de maintenant.</p>
+        ${L.length ? `<div class="list tlist">${L.map(([id, r]) => `<button type="button" class="trow ${TL.wrec.has(id) ? 'on' : ''}" data-rid="${esc(id)}" aria-pressed="${TL.wrec.has(id)}"><span class="ttx"><b>${esc(r.m || 'Sans motif')}</b><span>${esc(cap(freqLabel(r.f || 1)))}, le ${r.j}</span></span><span class="tv">${esc(money(-r.v))}</span></button>`).join('')}</div>` : '<p class="hint">Aucun récurrent de dépense.</p>'}`;
+      sum = bubble(on.length, `<b>Sans ${esc(word)} : <span class="tst">${esc(money(y))}</span> de plus en un an</b><span>Fin ${esc(mName(last.k))} : ${esc(money(last.b))} au lieu de ${esc(money(last.a))}</span>`, 'Tout désélectionner', 'Sélectionne un récurrent pour voir ce que tu garderais.');
+      tab = () => tableSheet(on.length === 1 ? `Sans ${on[0][1].m || 'ce récurrent'}` : `Sans ces ${on.length} récurrents`, rows, on.length === 1 ? `Sans ${on[0][1].m || 'lui'}` : 'Sans eux');
+    } else {
+      const B = TL.buys, tot = B.reduce((s, b) => s + b.v, 0);
+      const lastK = B.reduce((m, b) => b.k > m ? b.k : m, tk), n = Math.max(6, (Number(lastK.slice(0, 4)) - Number(tk.slice(0, 4))) * 12 + Number(lastK.slice(5)) - Number(tk.slice(5)) + 3);
+      const rows = months(tk, n, k => -B.filter(b => b.k === k).reduce((s, b) => s + b.v, 0));
+      const low = rows.reduce((m, r) => r.b < m.b ? r : m, rows[0]), atLast = rows.find(r => r.k === lastK);
+      body = `<h2 class="wq">Et si j'achète ça ?</h2><p class="wsub">Ajoute un ou plusieurs achats, chacun avec son mois.</p>
+        ${B.length ? `<div class="list tlist buys">${B.map((b, i) => `<button type="button" class="trow" data-bi="${i}"><span class="ttx"><b>${esc(b.n || 'Achat')}</b><span>En ${esc(mName(b.k))}</span></span><span class="tv">${esc(money(b.v))}</span></button>`).join('')}</div>` : ''}
+        <button type="button" class="oaddb" id="wAdd">${ICON.plus}<span>Ajouter un achat</span></button>`;
+      sum = bubble(B.length, low.b < 0
+        ? `<b class="bad">Il te manquerait <span class="tst">${esc(money(-low.b))}</span> fin ${esc(mName(low.k))}</b><span>${B.length} achat${B.length > 1 ? 's' : ''} : ${esc(money(tot))} en tout</span>`
+        : `<b>Il te resterait <span class="tst">${esc(money(atLast.b))}</span> fin ${esc(mName(lastK))}</b><span>${B.length} achat${B.length > 1 ? 's' : ''} : ${esc(money(tot))} en tout · sans eux : ${esc(money(atLast.a))}</span>`, 'Tout effacer', 'Ajoute un achat pour voir ce qu’il te resterait.');
+      tab = () => tableSheet(B.length === 1 ? `Avec ${B[0].n || 'cet achat'}` : `Avec ces ${B.length} achats`, rows, B.length === 1 ? 'Avec l’achat' : 'Avec les achats');
+    }
+    const bindSum = () => {
+      $('#wTab', app)?.addEventListener('click', () => tab && tab());
+      $('#wClr', app)?.addEventListener('click', () => { if (mode === 'dep') TL.wsel.clear(); else if (mode === 'rec') TL.wrec.clear(); else TL.buys = []; draw(); });
+    };
+    const old = $('#wSum', app);
+    if (onlySum && old) { const was = !old.classList.contains('idle'); old.outerHTML = sum; const nw = $('#wSum', app); if (was && !nw.classList.contains('idle')) nw.style.animation = 'none'; bindSum(); return; }
+    app.innerHTML = `<div data-view="outils" class="scr tools wi an">${toolHead('Et si ?', true)}
+      ${segHtml('wM', [['rec', 'Récurrents'], ['buy', 'Achats']], mode, 'wseg')}
+      ${body}<p class="hint wnote">Rien n'est enregistré : tes vrais chiffres ne bougent pas.</p>${sum}</div>`;
+    bindSeg(app, 'wM', v => { TL.wi = v; draw(); });
+    bindSum();
+    $$('.trow[data-tid]', app).forEach(r => r.addEventListener('click', () => { const id = r.dataset.tid; TL.wsel.has(id) ? TL.wsel.delete(id) : TL.wsel.add(id); r.classList.toggle('on'); redrawSum(); }));
+    $$('.trow[data-rid]', app).forEach(r => r.addEventListener('click', () => { const id = r.dataset.rid; TL.wrec.has(id) ? TL.wrec.delete(id) : TL.wrec.add(id); r.classList.toggle('on'); redrawSum(); }));
+    $$('.trow[data-bi]', app).forEach(r => r.addEventListener('click', () => buySheet(Number(r.dataset.bi))));
+    $('#wAdd', app)?.addEventListener('click', () => buySheet(-1));
+  };
+  // la liste ne bouge pas : seule la bulle change (le toucher se voit tout de suite sur la ligne)
+  const redrawSum = () => draw(true);
+  function buySheet(i) {
+    const b = i >= 0 ? TL.buys[i] : { n: '', v: 0, k: nextK(tk) };
+    openSheet(`<h2>${i >= 0 ? 'Modifier l’achat' : 'Un achat'}</h2>
+      <div class="form objf">
+        <label class="ofl"><span>Quoi (facultatif)</span><input id="bN" type="text" value="${esc(b.n)}" placeholder="Téléphone, vacances…" maxlength="40"></label>
+        <label class="ofl"><span>Montant</span><input id="bV" type="text" inputmode="decimal" value="${b.v ? esc((b.v / 100).toFixed(2).replace('.', ',').replace(',00', '')) : ''}" placeholder="800"></label>
+        <div class="ofl"><span>Mois</span>${mpHtml('bK', b.k, tk, '').replace('class="mp"', 'class="mp mp1"')}</div>
+      </div><div class="err" id="bErr"></div>
+      <div class="btnrow">${i >= 0 ? '<button class="btn danger" id="bDel">Retirer</button>' : '<button class="btn" data-close>Annuler</button>'}<button class="btn primary" id="bOk">${i >= 0 ? 'Enregistrer' : 'Ajouter'}</button></div>`, p => {
+      eurIn($('#bV', p)); setTimeout(() => $(i >= 0 ? '#bV' : '#bN', p).focus({ preventScroll: true }), 320);
+      $('#bOk', p).addEventListener('click', () => {
+        const v = Math.abs(parseAmount($('#bV', p).value) || 0); if (!v) { $('#bErr', p).textContent = 'Indique un montant.'; $('#bV', p).focus(); return; }
+        const nb = { n: $('#bN', p).value.trim(), v, k: $('#bK', p).value };
+        if (i >= 0) TL.buys[i] = nb; else TL.buys.push(nb);
+        TL.buys.sort((a, c) => a.k.localeCompare(c.k)); closeSheet(); draw();
+      });
+      $('#bDel', p)?.addEventListener('click', () => { TL.buys.splice(i, 1); closeSheet(); draw(); });
+    });
+  }
+  draw();
+  return () => { if ($('#sheet').hidden) draw(); };
+}
+
+/* ---------- v1.35 : objectif dans la fenêtre Ajouter / Modifier du tableau ---------- */
+function opObjHtml(k, o) {
+  const L = OBJS(k); if (!L.length) return '';
+  const cur = o.g && L.some(x => x.id === o.g) ? o.g : '';
+  return `<div class="fgw" id="fGw"><div class="mvl">Objectif</div>${segHtml('fg', [['', 'Sans objectif'], ...L.map(x => [x.id, esc(x.n)])], cur, 'accs')}</div>`;
+}
+// « À venir » vide : une phrase et un bouton
+document.addEventListener('click', e => { if (e.target.closest('[data-gorec]')) { location.hash = '#/recurrents'; setTimeout(recAddSheet, 420); } });
+
+/* ---------- v1.35 : guide allégé pour les nouveaux comptes ----------
+   une seule bulle au début, puis une petite bulle par page, la première fois qu'on l'ouvre (une seule fois chacune) */
+const tipKey = () => `budget-tips:${S.user?.uid || 'local'}`;
+const hasOps = () => Object.values(S.months).some(mo => Object.keys(mo.ops || {}).length);
+const TIPS = [
+  { id: 'home', view: 'home', sel: '#barForm', anchor: '#entry .okrow', text: 'Note ta première dépense : le montant, le motif, puis touche Ajouter.' },
+  { id: 'home2', view: 'home', sel: '#dots', ok: () => hasOps() && !document.activeElement?.matches?.('input, textarea'), text: 'Glisse vers la gauche pour tes paiements à venir, vers la droite pour tes repères du mois et tes comptes.' },
+  { id: 'tableau', view: 'tableau', sel: '#mt', text: 'Ton mois, jour par jour. Touche une ligne pour la modifier. Glisse le nom du mois pour en changer.' },
+  { id: 'recap', view: 'recap', sel: '#rseg', text: "Le bilan de ton mois ou de ton année : ce que tu as dépensé, gagné, et ce qu'il te reste." },
+  { id: 'recurrents', view: 'recurrents', sel: '#recNew', text: 'Loyer, abonnements, salaire : note-les ici une seule fois. Ils s\'ajoutent tout seuls à tes mois.' },
+  { id: 'outils', view: 'outils', sel: '[data-view="outils"] .list', ok: h => h === '#/outils', text: 'Regarde où part ton argent, fixe-toi un maximum par mois, ou teste une idée avant de te lancer.' },
+  { id: 'reglages', view: 'reglages', sel: '#accCard', text: 'Tes comptes : touche-en un pour voir son historique, ou ajoute un livret, un coffre…' }
+];
+function maybeTip() {
+  let st; try { st = JSON.parse(localStorage.getItem(tipKey()) || 'null'); } catch { st = null; }
+  if (!st || !st.on || $('#guide') || $('#onb') || !$('#sheet').hidden || $('#tpov') || $('#mpov')) return;
+  const v = document.body.dataset.view, h = location.hash || '#/';
+  const vis = s => { const el = $(s); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const t = TIPS.find(x => !st.done.includes(x.id) && x.view === v && (!x.ok || x.ok(h)) && vis(x.sel));
+  if (!t) return;
+  tipShow(t, () => {
+    st.done.push(t.id); if (TIPS.every(x => st.done.includes(x.id))) st.on = 0;
+    localStorage.setItem(tipKey(), JSON.stringify(st)); setTimeout(maybeTip, 500);
+  });
+}
+function tipShow(t, done) {
+  const g = document.createElement('div'); g.id = 'guide'; g.className = 'tip wait';
+  g.innerHTML = `<div class="hole"></div><div class="bub" role="dialog" aria-live="polite"><p class="gt"></p><div class="gb"><button type="button" class="next">OK</button></div></div>`;
+  $('.gt', g).textContent = t.text;
+  document.body.append(g);
+  const place = () => {
+    const el = $(t.sel), hole = $('.hole', g), bub = $('.bub', g);
+    if (!el) { hole.style.cssText = 'opacity:0'; bub.style.cssText = 'left:16px;right:16px;top:30%'; return; }
+    const r = el.getBoundingClientRect(), pad = 6;
+    hole.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px`;
+    const bh = bub.offsetHeight, vh = window.innerHeight, w = Math.min(340, window.innerWidth - 32);
+    const left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left + r.width / 2 - w / 2));
+    const an = (t.anchor && $(t.anchor) || el).getBoundingClientRect();
+    let top = an.bottom + 14;
+    if (top + bh > vh - 16) top = Math.max(16, r.top - bh - 14);
+    if (top + bh > vh - 16 || (top < r.bottom && top + bh > r.top)) top = Math.max(16, Math.min(vh - bh - 16, r.top + 20));
+    bub.style.cssText = `left:${left}px;top:${top}px;width:${w}px`;
+  };
+  let gone = false;
+  const end = () => { if (gone) return; gone = true; g.classList.add('out'); window.removeEventListener('resize', place); setTimeout(() => { g.remove(); done(); }, 220); };
+  g.addEventListener('click', end);   // OK, ou toucher n'importe où
+  window.addEventListener('resize', place);
+  requestAnimationFrame(() => { place(); requestAnimationFrame(() => g.classList.remove('wait')); });
+}
+
 function viewHome(app) {
   const d = now();
   const ON = accOn(), accSig = JSON.stringify(ON ? accList().map(a => [a.id, a.n, a.e, a.o]) : 0);
@@ -1769,7 +2153,7 @@ function viewHome(app) {
   const SENS = sensList();
   const ACCS = () => ON ? accList().map(a => ({ v: a.id, t: a.n, dot: accColor(a.id) })) : [{ v: 'cb', t: 'Carte' }, { v: 'esp', t: 'Espèces' }];
   const last = localStorage.getItem('budget-acc');
-  const st = { kind: -1, acc: ON ? (last && S.profile.comptes[last] ? last : accDefault(false)) : (localStorage.getItem('budget-mode') || 'cb'), from: null, to: null, day: 0 };
+  const st = { kind: -1, acc: ON ? (last && S.profile.comptes[last] ? last : accDefault(false)) : (localStorage.getItem('budget-mode') || 'cb'), from: null, to: null, day: 0, obj: '', objHand: false };
   const noon = off => { const x = now(); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() + off); return x; };
   const DAYS = []; for (let i = -400; i <= 400; i++) DAYS.push(i);
   const dayLabel = off => {
@@ -1797,6 +2181,11 @@ function viewHome(app) {
       L.push({ k: 'from', l: 'De', pre: 'De', items: ACCS(), get: () => st.from, set: v => { if (v === st.to && st.from) st.to = st.from; st.from = v; syncKind(); } });
       L.push({ k: 'to', l: 'Vers', pre: 'Vers', items: ACCS(), get: () => st.to, set: v => { if (v === st.from && st.to) st.from = st.to; st.to = v; syncKind(); } });
     } else L.push({ k: 'acc', l: 'Compte', items: ACCS(), get: () => st.acc, set: v => { st.acc = v; localStorage.setItem('budget-acc', v); } });
+    const OB = st.kind === -1 ? OBJS() : [];
+    if (OB.length) {
+      if (st.obj && !OB.some(o => o.id === st.obj)) st.obj = '';
+      L.push({ k: 'obj', l: 'Objectif', items: [{ v: '', t: 'Sans objectif', c: 'none' }].concat(OB.map(o => ({ v: o.id, t: o.n }))), get: () => st.obj, set: v => { st.obj = v; st.objHand = true; } });
+    }
     return L;
   }
   let KN = [];
@@ -1816,11 +2205,11 @@ function viewHome(app) {
     $$('#knobs .kt:not(.p):not(.n)').forEach(t => {
       const kn = $('.kn', t) || t, over = () => kn.scrollWidth > kn.clientWidth + 0.5 || t.scrollWidth > t.clientWidth + 0.5;
       const kb = t.closest('.knob'); kb.classList.remove('slim');
-      t.style.fontSize = ''; t.classList.remove('wrap');
+      t.style.fontSize = ''; t.classList.remove('wrap', 'cut');
       const f0 = parseFloat(getComputedStyle(t).fontSize) || 15.5, shrink = () => { let fs = f0; t.style.fontSize = ''; while (over() && fs > 13) { fs -= 0.5; t.style.fontSize = fs + 'px'; } };
       shrink();
       if (over()) { kb.classList.add('slim'); shrink(); }   // un peu plus de place : sans le petit signe
-      if (over()) t.classList.add('wrap');   // encore trop long : sur deux lignes, jamais coupé
+      if (over()) t.classList.add('cut');   // encore trop long : une seule ligne, finie par « … »
     });
   }
   // « Autre date » : la roulette de date habituelle
@@ -1890,6 +2279,8 @@ function viewHome(app) {
     refresh();
   });
   input.addEventListener('input', refresh);
+  // motif déjà compté dans un objectif : l'objectif se choisit tout seul (on peut toujours le changer)
+  input.addEventListener('input', () => { if (st.objHand || st.kind !== -1) return; const g = objMatch(input.value); if (g !== st.obj) { st.obj = g; if (!$('#gw')) drawKnobs(); } });
   // toucher le fond vide de la page de saisie : le clavier se ferme, c'est tout
   $('.home.p1').addEventListener('pointerdown', e => { if (!e.target.closest('input,.knob,.f3,.ok,button,a')) dropKb(); });
   let sw = null;
@@ -1947,10 +2338,12 @@ function viewHome(app) {
     else { op.p = st.acc === 'esp' ? 'esp' : 'cb'; localStorage.setItem('budget-mode', op.p); }
     if ($('#hStar').checked) op.s = true;
     if ($('#hPr').checked) op.pr = true;
+    const ob = kind === -1 && st.obj ? OBJS(k).find(o => o.id === st.obj) : null;
+    if (ob) { op.g = ob.id; const mm = op.m.trim().toLowerCase(); if (mm && !(ob.mots || []).includes(mm)) objSave({ [ob.id]: { mots: (ob.mots || []).concat(mm).slice(-30) } }); }
     const when = { 0: "aujourd'hui", '-1': 'hier', '-2': 'avant-hier', 1: 'demain', 2: 'après-demain' }[st.day] || 'le ' + dayLabel(st.day);
     if (!FINE()) dropKb();   // sur téléphone, le clavier se ferme
-    setOp(k, id, op).then(() => toast(`Noté ${when} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}`, { label: 'Annuler', fn: () => delOp(k, id) }), () => {});
-    input.value = ''; amt.value = ''; st.kind = -1; st.day = 0; $('#hStar').checked = false; $('#hPr').checked = false;
+    setOp(k, id, op).then(() => toast(`Noté ${when} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}${ob ? ` · ${ob.n} : ${objLine(ob, k)}` : ''}`, { label: 'Annuler', fn: () => delOp(k, id) }), () => {});
+    input.value = ''; amt.value = ''; st.kind = -1; st.day = 0; st.obj = ''; st.objHand = false; $('#hStar').checked = false; $('#hPr').checked = false;
     drawKnobs(); refresh();
     if (FINE()) amt.focus({ preventScroll: true });
   }
@@ -2672,6 +3065,7 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
       ${segHtml('fs', SENS, MOVE(o.p) ? o.p : o.v > 0 ? 1 : -1, 'sens')}
       ${ON ? payHtml('fp', MOVE(o.p) ? null : (id || fromRec) ? o.p : null, MOVE(o.p) ? null : o.a) : segHtml('fp', [['cb', 'Carte'], ['esp', 'Espèces']], MOVE(o.p) ? (localStorage.getItem('budget-mode') || 'cb') : o.p)}
       ${ON && !fromRec ? moveHtml('f') : ''}
+      ${opObjHtml(k, o)}
       ${segHtml('fq', [['now', "Aujourd'hui"], ['other', 'Autre date']], wasToday ? 'now' : 'other', 'pills')}
       <div class="other" id="fOther" ${wasToday ? 'hidden' : ''}>
         <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span></div>
@@ -2688,10 +3082,11 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
     let lastKind = null;
     const showKind = v => {
       fpEl.hidden = MOVE(v);
+      { const gw = $('#fGw', p); if (gw) gw.hidden = String(v) !== '-1'; }
       if (mv) { $('#fMv', p).hidden = !MOVE(v); if (MOVE(v) && v !== lastKind && (v !== mv.kind() || !mv.f.get())) mv.preset(v); }
       lastKind = v;
     };
-    const fs = bindSeg(p, 'fs', showKind), fp = bindSeg(p, 'fp');
+    const fs = bindSeg(p, 'fs', showKind), fp = bindSeg(p, 'fp'), fg = $('#fGw', p) ? bindSeg(p, 'fg') : null;
     const mv = ON && !fromRec ? bindMove(p, 'f', () => { fs.set(mv.kind()); lastKind = mv.kind(); }) : null;
     if (mv && MOVE(o.p)) { mv.preset(o.p, id ? accOf(o) : null, id ? accTo(o) : null); lastKind = o.p; }
     showKind(fs.get());
@@ -2719,6 +3114,8 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
       const nop = { j: nd, m: $('#fM', p).value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : kind === 'vir' ? 'Virement' : ''), v: isRet ? Math.abs(a) : Math.abs(a) * Number(kind), p: isRet ? kind : fp.get(), t: tm, c: op?.c || Date.now(), s: $('#fS', p).checked, pr: $('#fPr', p)?.checked ? true : DEL };
       if (mv && isRet) { nop.p = mv.kind(); nop.a = mv.f.get(); nop.b = mv.t.get(); }
       else if (ON && !isRet) { Object.assign(nop, payGet(fp)); nop.b = DEL; }
+      if (fg) nop.g = String(kind) === '-1' && fg.get() ? fg.get() : DEL;
+      else if (o.g) nop.g = String(kind) === '-1' ? o.g : DEL;
       const nid = id || newId();
       if (id && nk !== k) delOp(k, id);
       setOp(nk, nid, nop);
@@ -3301,11 +3698,11 @@ function drawUpcoming0(el, mode) {
   if (mode === 'soon') {   // page 2 : les épinglés d'abord (2 au plus), puis prévus à confirmer + 30 prochains jours, 3 lignes
     const pins2 = pinned.slice(0, 2), items = [...pins2, ...todo, ...soon], total = pinned.length + todo.length + soon.length;
     el.innerHTML = head('À venir', total, 'soon') +
-      `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty">Rien de prévu d\'ici la fin du mois prochain.</div>'}</div>`;
+      `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty upe"><p>Rien de prévu pour l\'instant. Ton loyer, tes abonnements et tes paiements à venir s\'afficheront ici.</p><button type="button" class="tlink" data-gorec>Ajouter un récurrent</button></div>'}</div>`;
     return;
   }
   if (mode === 'left') {
-    el.innerHTML = !pinned.length && !todo.length && !soon.length ? '<div class="empty">Rien de prévu d\'ici la fin du mois prochain.</div>' :
+    el.innerHTML = !pinned.length && !todo.length && !soon.length ? '<div class="empty upe"><p>Rien de prévu pour l\'instant. Ton loyer, tes abonnements et tes paiements à venir s\'afficheront ici.</p><button type="button" class="tlink" data-gorec>Ajouter un récurrent</button></div>' :
       (pinned.length ? `<div class="secth">Épinglés</div><div class="list">${pinned.map(row).join('')}</div>` : '') +
       (todo.length ? `<div class="secth">Prévus à confirmer</div><div class="list">${todo.map(row).join('')}</div>` : '') + byMonth(soon);
     return;
@@ -3313,7 +3710,7 @@ function drawUpcoming0(el, mode) {
   if (mode === 'soon-old') {
     const items = [...todo, ...soon];
     el.innerHTML = head('À venir', items.length, 'soon') +
-      `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty">Rien de prévu d\'ici la fin du mois prochain.</div>'}</div>`;
+      `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty upe"><p>Rien de prévu pour l\'instant. Ton loyer, tes abonnements et tes paiements à venir s\'afficheront ici.</p><button type="button" class="tlink" data-gorec>Ajouter un récurrent</button></div>'}</div>`;
     return;
   }
   el.innerHTML = (pinned.length ? `<div class="secth">Épinglés</div><div class="list">${pinned.map(row).join('')}</div>` : '') +
@@ -3853,6 +4250,35 @@ function maybeOnboard() {
     const rows = $$('.obrow', o); rows[rows.length - 1].querySelector('.obn').focus();
   });
   const close = () => { o.classList.add('out'); setTimeout(() => { o.remove(); setTimeout(maybeGuide, 300); }, 260); };
+  const step2 = () => {
+    const R = [['Salaire', 1, 28], ['Loyer', -1, 5], ['Téléphone', -1, 10], ['Abonnements', -1, 10], ['Autre', -1, 1]];
+    $('.onbin', o).innerHTML = `<h1>Qu'est-ce qui revient chaque mois ?</h1><p class="osub">Touche ce qui te concerne : ça s'ajoutera tout seul à tes mois. Tu pourras tout changer plus tard.</p>
+      <div class="list" id="orList">${R.map(([n, s, j], i) => `<div class="orow" data-i="${i}" data-s="${s}"><button type="button" class="orh"><span class="tx"><b>${n}</b><span>${s > 0 ? 'Gain' : 'Dépense'}</span></span><span class="ock">${ICON.plus}</span></button>
+        <div class="orf" hidden>${n === 'Autre' ? '<input class="orn" placeholder="Nom (assurance, sport…)" autocomplete="off" aria-label="Nom">' : ''}<div class="orr"><input class="orv" inputmode="decimal" placeholder="Montant" autocomplete="off" aria-label="Montant"><label class="orj">le<input class="din" type="text" readonly inputmode="none" value="${j}" aria-label="Jour du mois"></label></div></div></div>`).join('')}</div>
+      <p class="err" id="orErr"></p>
+      <button type="button" class="btn primary" id="orGo">Terminer</button>
+      <button type="button" class="tlink obl" id="orSkip">Passer</button>`;
+    o.scrollTop = 0;
+    $$('.orh', o).forEach(b => b.addEventListener('click', () => {
+      const r = b.closest('.orow'), on = !r.classList.contains('on'); r.classList.toggle('on', on); $('.orf', r).hidden = !on;
+      if (on) setTimeout(() => ($('.orn', r) || $('.orv', r)).focus(), 60);
+    }));
+    $('#orSkip', o).addEventListener('click', close);
+    $('#orGo', o).addEventListener('click', () => {
+      const add = {}, tk = todayK(), td = now().getDate(); let bad = null;
+      for (const r of $$('.orow.on', o)) {
+        const raw = $('.orv', r).value.trim(); if (!raw) continue;
+        const v = parseAmount(raw); if (v == null || !v) { bad = $('.orv', r); break; }
+        const j = Math.min(31, Math.max(1, parseInt($('.din', r).value, 10) || 1));
+        const n = ($('.orn', r)?.value.trim()) || R[r.dataset.i][0], a = accDefault(false);
+        // déjà passé ce mois-ci : il est compris dans ce qu'on vient de noter, il commence le mois prochain
+        add[newId()] = { m: n, v: Math.abs(v) * Number(r.dataset.s), p: 'cb', ...(a ? { a } : {}), j, debut: j <= td ? nextK(tk) : tk, fin: null, f: 1 };
+      }
+      if (bad) { $('#orErr', o).textContent = "Ce montant n'est pas lisible, ex : 650 ou 13,49."; bad.focus(); return; }
+      if (Object.keys(add).length) { store.mergeProfile({ recurrents: add }); toast(Object.keys(add).length > 1 ? 'Récurrents ajoutés.' : 'Récurrent ajouté.'); }
+      close();
+    });
+  };
   $('#obLater', o).addEventListener('click', () => {
     sessionStorage.setItem(obKey(), '1');
     store.applyRaw('p', null, { comptes: { _opt: { ob: ob === 1 ? 2 : 0 } } });
@@ -3874,17 +4300,17 @@ function maybeOnboard() {
     for (const [id, a] of Object.entries(next)) { if (id[0] === '_') continue; if (a.e) espv += a.v || 0; else cpt += a.v || 0; }
     patch._opt = { ob: 0 };
     store.applyRaw('p', null, { comptes: patch, soldeCpt: cpt, soldeEsp: espv });
-    close();
+    step2();
   });
 }
 const guideKey = () => `budget-guide:${S.user?.uid || 'local'}`;
 function maybeGuide() {
   if (obPending() || $('#onb') || $('#guide') || !S.ready || !$('#sheet').hidden || !$('#app [data-view]') || document.body.dataset.view === 'login') return;
   const seen = Number(localStorage.getItem(guideKey()) || 0);
-  if (seen >= GUIDE_VERSION) return;
-  const isNew = !Object.values(S.months).some(mo => Object.keys(mo.ops || {}).length) && !Object.keys(S.profile.recurrents || {}).length;
-  if (!isNew && !GUIDE_EXISTING) { localStorage.setItem(guideKey(), String(GUIDE_VERSION)); return; }
-  startGuide(false);
+  if (seen >= GUIDE_VERSION) return maybeTip();
+  const isNew = !Object.values(S.months).some(mo => Object.keys(mo.ops || {}).length);
+  localStorage.setItem(guideKey(), String(GUIDE_VERSION));
+  if (isNew) { localStorage.setItem(tipKey(), JSON.stringify({ on: 1, done: [] })); maybeTip(); }
 }
 function startGuide(manual) {
   let i = 0;
@@ -4076,7 +4502,7 @@ function renderLogin() {
   app.innerHTML = `<div class="login" data-view="login">
     <img src="icons/icon-192.png" alt="">
     <h1>Mon budget</h1>
-    <p>Note tes dépenses en deux secondes. Ton tableau est privé et se synchronise entre ton téléphone et ton ordinateur.</p>
+    <p>Note tes dépenses en deux secondes. Les autres utilisateurs ne voient pas tes données, et tout se synchronise entre ton téléphone et ton ordinateur.</p>
     <button class="btn gbtn" id="gBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Continuer avec Google</button>
     <div class="or">ou avec une adresse e-mail</div>
     <form id="mailForm">
