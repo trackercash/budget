@@ -1175,3 +1175,19 @@ html.dark .chart.b-doux .cd i{box-shadow:inset 0 1px 0 rgba(255,255,255,.30),ins
 .fgw[hidden]{display:none}
 .empty.upe p{margin:0 0 6px}
 .empty.upe .tlink{padding:6px 0}
+
+/* v1.36 : « À venir » : la page entière défile */
+.homeview.upfull>header,.homeview.upfull>.banner,.homeview.upfull>.amb{will-change:transform}
+.homeview.upfull>header,.homeview.upfull>.banner{z-index:3}
+.homeview.upfull .pager{margin-top:var(--hm);padding-top:var(--hh);z-index:1}
+.homeview.upfull .pager>.pg:first-child{margin-top:calc(-1 * var(--hh))}
+.homeview.upfull .home.p0 .upscroll{padding-top:calc(4px + var(--hh))}
+
+.tbar3{margin:-4px 4px 10px}
+.tfut{display:inline-flex;align-items:center;gap:6px;background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);border:0;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:500;font-family:inherit;-webkit-tap-highlight-color:transparent;transition:background-color .2s}
+.tfut.on{background:var(--blue);color:#fff}
+.trow.fut .ttx b,.trow.fut .tv{opacity:.55}
+.trow.fut.on .ttx b,.trow.fut.on .tv{opacity:.8}
+.tools.an{padding-bottom:var(--sumh,200px)}
+@media (min-width:900px){.tools.an{padding-bottom:40px}}
+.tools.tmain>.list:first-of-type{margin-top:26px}

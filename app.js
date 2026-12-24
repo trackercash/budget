@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.35';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.36';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -1578,7 +1578,7 @@ function glassWheel(anchor, items, idx, opts) {
   let fit = [], offs = [];
   // repliée, le mot visé prend exactement la forme du mot du bouton : même taille, et mêmes lignes si le nom passe sur deux lignes
   let xf = -1;   // le mot visé est sur plusieurs lignes dans le bouton : fondu enchaîné au lieu d'un échange
-  const measure = k => {
+  const measure = (k, closing) => {
     const t = textEl(), z = zoomOf(t), ts = getComputedStyle(t), tfs = (parseFloat(ts.fontSize) || 15.5) * z;
     fit = rows.map(r => tfs / (parseFloat(getComputedStyle(r.querySelector('.gwt') || r.lastChild).fontSize) || 18));
     offs = rows.map(r => { const t = r.querySelector('.gwt'), d = r.querySelector('.adot'); return t && d ? (t.offsetLeft - d.offsetLeft) / 2 : 0; });
@@ -1588,7 +1588,18 @@ function glassWheel(anchor, items, idx, opts) {
     const lh = parseFloat(ts.lineHeight), fs = parseFloat(ts.fontSize) || 15.5, rect = t.getBoundingClientRect();
     if (lh > 0) g.style.lineHeight = (lh / fs).toFixed(4) + 'em';   // même hauteur de ligne que le bouton
     xf = -1;
-    if (!opts.wrapCopy && t.scrollWidth > t.clientWidth + 1) { xf = k; return; }
+    if (!opts.wrapCopy && t.scrollWidth > t.clientWidth + 1) {
+      const gfs = parseFloat(getComputedStyle(g).fontSize) || FS, wb = (rect.width / (tfs / gfs)).toFixed(2) + 'px';
+      Object.assign(g.style, { display: 'inline-block', verticalAlign: 'top', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: 'none' });
+      if (closing) {   // repli : le nom se recoupe pendant qu'il rentre
+        g.style.maxWidth = (g.scrollWidth + 1) + 'px'; void g.offsetWidth;
+        g.style.transition = 'max-width .42s cubic-bezier(.3,.7,.2,1)'; g.style.maxWidth = wb;
+      } else {         // ouverture : il part coupé, puis s'allonge
+        g.style.maxWidth = wb; void g.offsetWidth;
+        requestAnimationFrame(() => requestAnimationFrame(() => { g.style.transition = 'max-width .36s cubic-bezier(.2,.8,.2,1)'; g.style.maxWidth = (g.scrollWidth + 1) + 'px'; }));
+      }
+      return;
+    }
     if (lh > 0 && rect.height > lh * z * 1.5 && !opts.wrapCopy) { xf = k; return; }
     if (lh > 0 && rect.height > lh * z * 1.5) {   // sur deux lignes dans le bouton : pareil dans la roulette
       const gfs = parseFloat(getComputedStyle(g).fontSize) || FS;
@@ -1679,7 +1690,7 @@ function glassWheel(anchor, items, idx, opts) {
     let pT = Math.max(0, Math.min(n - 1, pick != null ? pick : wasGliding ? tgt : Math.round(pos)));
     if (pick == null) { if (items[pT].defer) pT = calm(pT); if (pT !== live) { live = pT; idx = pT; opts.onPick(pT); } }   // ce qui rentre dans la bulle est ce qui est enregistré
     opts.redraw?.();   // le travail de la page d'abord (redessiner le bouton), avant que quoi que ce soit ne bouge
-    measure(pT); [ax, ay] = word();   // le mot a pu changer : la roulette se replie exactement sur lui, à sa taille
+    measure(pT, 1); [ax, ay] = word();   // le mot a pu changer : la roulette se replie exactement sur lui, à sa taille
     document.body.classList.remove('gwon');
     $$('.gwsrc').forEach(k => k.classList.add('gwback'));   // la bulle revient pendant que le mot rentre
     ov.dataset.closing = '1';
@@ -1769,11 +1780,11 @@ function objMatch(m) {
 var dayTxt = (k, j) => { const [y, m] = kParts(k); return `${cap(JOURS_C[wday(y, m, j)])} ${j} ${MOIS[m - 1].toLowerCase()}`; };
 var toolHead = (title, back, extra = '') => `<header class="top big"><div class="tt">${back ? `<a href="#/outils" class="back">${ICON.chevR}<span>Outils</span></a>` : ''}<h1 class="large">${esc(title)}</h1></div><div class="acts"><span class="syncslot"></span>${extra}</div></header>${banner()}`;
 // dépenses (sign -1) ou gains (1) réellement comptés dans le mois : opérations et récurrents passés, sans les mouvements entre comptes
-function toolItems(k, sign) {
-  return monthOps(k, true).filter(o => !MOVE(o.p) && !o.pr && !o.fut && Math.sign(o.v) === sign)
-    .map(o => ({ id: o.id, m: o.m || 'Sans motif', v: Math.abs(o.v), j: o.j, rec: o.kind === 'rec', dot: accOn() ? accColor(accOf(o)) : '', g: o.g }));
+function toolItems(k, sign, fut) {
+  return monthOps(k, true).filter(o => !MOVE(o.p) && (fut || (!o.pr && !o.fut)) && Math.sign(o.v) === sign)
+    .map(o => ({ id: o.id, m: o.m || 'Sans motif', v: Math.abs(o.v), j: o.j, rec: o.kind === 'rec', dot: accOn() ? accColor(accOf(o)) : '', g: o.g, fut: !!(o.pr || o.fut), pr: !!o.pr }));
 }
-var tRow = (k, it, on) => `<button type="button" class="trow ${on ? 'on' : ''}" data-tid="${esc(it.id)}" aria-pressed="${on}"><span class="ttx"><b>${esc(it.m)}</b><span>${it.dot ? `<i class="adot" style="background:${it.dot}"></i>` : ''}${esc(dayTxt(k, it.j))}${it.rec ? ' · récurrent' : ''}</span></span><span class="tv">${esc(money(it.v))}</span></button>`;
+var tRow = (k, it, on) => `<button type="button" class="trow ${on ? 'on' : ''} ${it.fut ? 'fut' : ''}" data-tid="${esc(it.id)}" aria-pressed="${on}"><span class="ttx"><b>${esc(it.m)}</b><span>${it.dot ? `<i class="adot" style="background:${it.dot}"></i>` : ''}${esc(dayTxt(k, it.j))}${it.pr ? ' · prévu' : it.fut ? ' · à venir' : it.rec ? ' · récurrent' : ''}</span></span><span class="tv">${esc(money(it.v))}</span></button>`;
 // le symbole € suit toujours le montant tapé (ou l'exemple gris quand la case est vide)
 function eurIn(inp) {
   if (!inp || inp.parentElement.classList.contains('eurw')) return;
@@ -1808,9 +1819,9 @@ function viewTools(app, arg) {
   if (arg === 'etsi') return viewWhatIf(app);
   const draw = () => {
     const k = todayK(), ob = OBJS(k), mo = MOIS[kParts(k)[1] - 1].toLowerCase();
-    app.innerHTML = `<div data-view="outils" class="scr tools">${toolHead('Outils', false)}
+    app.innerHTML = `<div data-view="outils" class="scr tools tmain">${toolHead('Outils', false)}
       <div class="list">
-        <a class="row" href="#/outils/analyser">${ico('#007AFF', 'listck')}<span class="in"><span class="tx"><b>Analyser</b><span>Coche des dépenses, vois leur total</span></span><span class="chev">${ICON.chevR}</span></span></a>
+        <a class="row" href="#/outils/analyser">${ico('#007AFF', 'listck')}<span class="in"><span class="tx"><b>Analyser</b><span>Touche des dépenses, vois leur total</span></span><span class="chev">${ICON.chevR}</span></span></a>
         <a class="row" href="#/outils/objectifs">${ico('#34C759', 'target')}<span class="in"><span class="tx"><b>Objectifs</b><span>Un maximum par mois pour ce que tu choisis</span></span><span class="chev">${ICON.chevR}</span></span></a>
         <a class="row" href="#/outils/etsi">${ico('#FF9500', 'spark')}<span class="in"><span class="tx"><b>Et si ?</b><span>Teste une idée sans rien changer à tes chiffres</span></span><span class="chev">${ICON.chevR}</span></span></a>
       </div>
@@ -1830,12 +1841,13 @@ function viewAnalyse(app) {
   if (!TL.k) TL.k = todayK();
   const debut = S.profile.debut || '2027-01';
   const draw = () => {
-    const k = TL.k, items = toolItems(k, TL.sign).sort((a, b) => TL.desc ? b.v - a.v : a.v - b.v);
+    const k = TL.k, all = toolItems(k, TL.sign, true), nf = all.filter(i => i.fut).length, items = (TL.fut ? all : all.filter(i => !i.fut)).sort((a, b) => TL.desc ? b.v - a.v : a.v - b.v);
     for (const id of [...TL.sel]) if (!items.some(i => i.id === id)) TL.sel.delete(id);
     const mo = MOIS[kParts(k)[1] - 1].toLowerCase();
     app.innerHTML = `<div data-view="outils" class="scr tools an">${toolHead('Analyser', true)}
       <div class="tbar">${mpHtml('tK', k, debut < k ? debut : k, todayK()).replace('class="mp"', 'class="mp mp1"')}${segHtml('tS', [[-1, 'Dépenses'], [1, 'Gains']], TL.sign, 'mini')}</div>
-      <div class="tbar2"><span>${items.length} ${TL.sign < 0 ? 'dépense' : 'gain'}${items.length > 1 ? 's' : ''} en ${mo}</span><button type="button" class="tsort" id="tSort">${TL.desc ? 'Plus grands d’abord' : 'Plus petits d’abord'}${ICON.updown}</button></div>
+      <div class="tbar2"><span>${items.length} ${TL.sign < 0 ? 'dépense' : 'gain'}${items.length > 1 ? 's' : ''} en ${mo}${TL.fut && nf ? `, dont ${nf} à venir` : ''}</span><button type="button" class="tsort" id="tSort">${TL.desc ? 'Plus grands d’abord' : 'Plus petits d’abord'}${ICON.updown}</button></div>
+      ${nf ? `<div class="tbar3"><button type="button" class="tfut ${TL.fut ? 'on' : ''}" id="tFut" aria-pressed="${!!TL.fut}">${TL.fut ? `Masquer ce qui est à venir` : `Voir aussi ce qui est à venir (${nf})`}</button></div>` : ''}
       ${items.length ? `<div class="list tlist">${items.map(it => tRow(k, it, TL.sel.has(it.id))).join('')}</div>` : `<div class="nempty small"><p>Aucun${TL.sign < 0 ? 'e dépense' : ' gain'} en ${mo}.</p></div>`}
       <div class="tsum" id="tSum"></div>
     </div>`;
@@ -1843,6 +1855,7 @@ function viewAnalyse(app) {
     $('#tK', app).addEventListener('change', e => { TL.k = e.target.value; TL.sel.clear(); draw(); });
     bindSeg(app, 'tS', v => { TL.sign = Number(v); TL.sel.clear(); draw(); });
     $('#tSort', app).addEventListener('click', () => { TL.desc = !TL.desc; draw(); });
+    $('#tFut', app)?.addEventListener('click', () => { TL.fut = !TL.fut; if (!TL.fut) for (const i of all) if (i.fut) TL.sel.delete(i.id); draw(); });
     $$('.trow', app).forEach(r => r.addEventListener('click', () => {
       const id = r.dataset.tid, on = !TL.sel.has(id); on ? TL.sel.add(id) : TL.sel.delete(id);
       r.classList.toggle('on', on); r.setAttribute('aria-pressed', on); sum(items);
@@ -2122,6 +2135,37 @@ function tipShow(t, done) {
   requestAnimationFrame(() => { place(); requestAnimationFrame(() => g.classList.remove('wait')); });
 }
 
+/* v1.36 : place gardée sous les listes des Outils = hauteur réelle de la bulle du bas */
+const sumRO = window.ResizeObserver ? new ResizeObserver(es => { for (const e of es) { const b = e.target, pg = b.closest('.tools'); if (!pg) continue; const r = b.getBoundingClientRect(); pg.style.setProperty('--sumh', Math.ceil(window.innerHeight - r.top + 16) + 'px'); } }) : null;
+new MutationObserver(() => { $$('.tools .tsum').forEach(b => { if (!b.__ro && sumRO) { b.__ro = 1; sumRO.observe(b); } }); }).observe(document.getElementById('app') || document.body, { childList: true, subtree: true });
+
+/* v1.36 : page « À venir » : toute la page défile, le haut (date, Mon budget, boutons) monte avec la liste */
+function upFull() {
+  const hv = $('.homeview'), pager = $('#pager'), sc = $('#upPage .upscroll');
+  if (!hv || !pager || !sc || isDesk() || hv.__up) return;
+  hv.__up = 1;
+  const tops = () => [...hv.children].filter(e => e !== pager && !e.classList.contains('dots') && e.compareDocumentPosition(pager) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const measure = () => {
+    hv.classList.remove('upfull'); pager.style.marginTop = '';
+    const hh = pager.offsetTop, mt = parseFloat(getComputedStyle(pager).marginTop) || 0;
+    hv.style.setProperty('--hh', hh + 'px'); hv.style.setProperty('--hm', (mt - hh) + 'px');
+    hv.classList.add('upfull'); move();
+  };
+  let raf = 0;
+  const move = () => {
+    raf = 0;
+    const hh = parseFloat(hv.style.getPropertyValue('--hh')) || 0, w = pager.clientWidth || 1;
+    const p0 = Math.max(0, 1 - pager.scrollLeft / w), y = -Math.min(sc.scrollTop, hh) * p0;
+    const tf = y ? `translate3d(0,${y.toFixed(1)}px,0)` : '';
+    for (const e of tops()) if (e.style.transform !== tf) e.style.transform = tf;
+  };
+  const ask = () => { if (!raf) raf = requestAnimationFrame(move); };
+  sc.addEventListener('scroll', ask, { passive: true });
+  pager.addEventListener('scroll', ask, { passive: true });
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (hv.isConnected) measure(); else ro.disconnect(); }); tops().forEach(e => e.matches('header, .banner') && ro.observe(e)); }
+  measure();
+}
+
 function viewHome(app) {
   const d = now();
   const ON = accOn(), accSig = JSON.stringify(ON ? accList().map(a => [a.id, a.n, a.e, a.o]) : 0);
@@ -2380,6 +2424,7 @@ function drawUpPage() {
   }
   { const u = upcomingItems(), n = u.pinned.length + u.todo.length + u.soon.length, b = $('#upAll', el); b.hidden = !n; b.textContent = `Voir tout (${n})`; }
   drawUpcoming($('#upFull', el), 'left');
+  requestAnimationFrame(upFull);
   requestAnimationFrame(() => el.__fade?.());
 }
 
