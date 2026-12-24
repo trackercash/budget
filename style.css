@@ -842,3 +842,115 @@ html.dark #sheet .panel,html.dark #mpov .panel,html.dark #tpov .panel{box-shadow
 .onb .err{margin:0 4px}
 /* Réglages : la petite description passe à la ligne au lieu d'être coupée par « … » (petits iPhone) */
 .settings .row .tx>span{white-space:normal;line-height:1.35}
+
+/* ================= v1.32 : nouvel accueil ================= */
+.home-top .sync[data-s="ok"]{display:none}   /* « Synchronisé » seulement quand quelque chose attend */
+/* la scène de saisie : calculée une fois pour tenir au-dessus du clavier, elle ne bouge plus ensuite */
+.home.p1{justify-content:flex-start;min-height:100%}
+.stage{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;min-height:0;padding-top:var(--g,12px)}
+.stage>.e3{margin-top:var(--g,12px)}
+.stage .hero{transition:transform .6s cubic-bezier(.22,1,.36,1)}
+.stage.rest .hero{transform:translateY(var(--rest,0px))}
+/* montant et motif, sur le fond */
+.hero{display:flex;flex-direction:column;align-items:center;gap:0;padding:0 8px}
+.hero .amt-in{color:#fff;font-size:60px!important;font-weight:700;letter-spacing:-1.2px;line-height:1.1;text-align:center;background:none;border:0;width:100%;caret-color:rgba(255,255,255,.75)}
+.hero .motif-in{max-width:320px;text-align:center;background:none;border:0;border-radius:0;padding:10px 8px;min-height:44px;font-size:19px!important;color:#fff;caret-color:rgba(255,255,255,.75)}
+.hero .amt-in::placeholder{color:rgba(255,255,255,.55);transition:color .25s ease}
+.hero .motif-in::placeholder{color:rgba(255,255,255,.68);transition:color .25s ease}
+.hero .amt-in:focus::placeholder{color:rgba(255,255,255,.92)}
+.hero .motif-in:focus::placeholder{color:#fff}
+/* pas de barre qui clignote dans un champ vide ni pendant une roulette */
+.hero .amt-in:placeholder-shown,.hero .motif-in:placeholder-shown,body.gwon input{caret-color:transparent}
+@media (max-width:899px) and (max-height:880px){ .hero .amt-in{font-size:54px!important} }
+/* les choix : arrivent en douceur avec le montant */
+.e3{display:flex;flex-direction:column;align-items:stretch;gap:var(--g,12px);transition:opacity .45s ease,transform .45s ease}
+.e3.rest{opacity:0;transform:translateY(10px);pointer-events:none}
+/* Prévu / Épingler : l'icône et son mot */
+.flags3{display:flex;justify-content:center;gap:22px;margin:0}
+.f3{position:relative;display:flex;align-items:center;gap:6px;height:40px;padding:0 10px;border-radius:20px;color:var(--ink3);cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}
+.f3 input{position:absolute;opacity:0;width:0;height:0}
+.f3 svg.ico{width:21px;height:21px}
+.f3 span{font-size:14px;font-weight:500;color:var(--ink2)}
+.f3.pv:has(input:checked){color:var(--yellow)}
+.f3.st:has(input:checked){color:var(--orange)}
+.f3.st:has(input:checked) svg path{fill:currentColor}
+.f3.pv:has(input:checked) span{color:var(--yellow)}
+.f3.st:has(input:checked) span{color:var(--orange)}
+/* les boutons de choix : un mot, son petit signe ⌃⌄ ; toucher ou rester appuyé = la roulette */
+.knobs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2px 8px}
+.knob{min-width:0;position:relative;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:6px;min-height:46px;padding:4px 8px;border-radius:14px;background:none;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:opacity .32s ease}
+.knob:focus-visible{box-shadow:0 0 0 2px var(--blue)}
+.knob:last-child:nth-child(odd){grid-column:1 / -1}
+.knobs .knob:nth-child(n+3){min-height:70px}   /* la 2e ligne garde sa hauteur : rien ne saute en changeant de type */
+.knob .kv{position:relative;overflow:hidden;flex:0 1 auto;min-width:0;max-width:calc(100% - 20px);margin:0;padding:2px 0;transition:opacity .12s ease}
+.knob .ktrack{position:relative;min-width:0;max-width:100%}
+.knob .kt{display:flex;align-items:center;justify-content:center;min-width:0;max-width:100%;font-size:18px;font-weight:600;line-height:22px;color:var(--ink);white-space:nowrap;text-align:center}
+.knob .kt.p,.knob .kt.n{display:none}
+.knob .kt.neg{color:var(--red)}
+.knob .kt.pos{color:var(--green)}
+.knob .kt.mv{color:var(--blue)}
+.knob .kt.none{color:var(--ink2);font-weight:500}
+.knob .kt small{flex:none;font-size:13px;font-weight:500;color:var(--ink2);margin-right:6px}
+.knob .kt .kg{display:flex;align-items:center;justify-content:center;min-width:0;max-width:100%}
+.knob .kt .adot{flex:none;margin:0 7px 0 0}
+.knob .kt .kn{min-width:0;overflow-wrap:anywhere}
+.knob .kt.wrap{white-space:normal}
+.knob .kt.wrap .kn{text-align:left;line-height:1.2}
+.knob[data-k="from"] .kt,.knob[data-k="to"] .kt{flex-wrap:wrap;row-gap:1px}
+.knob[data-k="from"] .kt small,.knob[data-k="to"] .kt small{flex:0 0 100%;text-align:center;margin:0;font-size:12.5px;line-height:15px}
+.knob .kar{flex:none;width:10px;height:18px;color:var(--ink3);transition:opacity .12s ease}
+.knob.first .ku,.knob.last .kd{opacity:.28}
+.knob.press:not(.gwsrc) .kv{opacity:.5}
+/* Ajouter : une petite pastille, pâle sans montant, bleue avec un montant */
+.e3 .vpill{align-self:center;display:flex;align-items:center;justify-content:center;text-align:center;height:44px;min-width:132px;padding:0 30px;border:0;border-radius:22px;
+  font-family:inherit;font-size:16px;font-weight:600;line-height:1;letter-spacing:0;text-indent:0;background:var(--blue);color:#fff;
+  box-shadow:0 4px 14px color-mix(in srgb,var(--blue) 30%,transparent);transition:background-color .3s ease,color .3s ease,box-shadow .3s ease,opacity .32s ease}
+.e3 .vpill.off{background:color-mix(in srgb,var(--ink) 7%,transparent);color:var(--ink3);box-shadow:none;pointer-events:none}
+html.dark .e3 .vpill.off{background:rgba(255,255,255,.08)}
+.e3.rest .vpill{opacity:0}
+/* la roulette : aucun cadre, seuls les mots défilent ; ce qui est derrière s'efface */
+#gw{position:fixed;inset:0;z-index:95;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.gw{position:absolute;outline:none;background:none;overflow:visible}
+.gw:focus,.gw:focus-visible{outline:none}
+.gwi{position:absolute;left:0;right:0;top:0;height:44px;display:flex;align-items:center;justify-content:center;padding:0 18px;font-size:18px;font-weight:600;color:var(--ink);white-space:nowrap;
+  transform-origin:center;will-change:transform,opacity;pointer-events:none}
+.gwi.sm{font-size:15.5px}
+.gwi.two span{white-space:normal;text-align:center;line-height:18px;font-size:15px}
+.gwi.neg{color:var(--red)}.gwi.pos{color:var(--green)}.gwi.mv{color:var(--blue)}.gwi.none{color:var(--ink2)}
+.gwi .adot{margin-right:8px;flex:none}
+.gwi small{font-size:13px;font-weight:500;color:var(--ink2);margin-right:6px}
+.knob.gwsrc .kv,.knob.gwsrc .kar{opacity:0}
+.homeview .top,.homeview .hero,.homeview .dots,#tabs,.homeview .flags3{transition:opacity .32s ease}
+body.gwon .homeview .top,body.gwon .homeview .dots,body.gwon #tabs{opacity:.07}
+body.gwon .homeview .hero,body.gwon .knobs .knob:not(.gwsrc),body.gwon .homeview .flags3,body.gwon .e3 .vpill{opacity:0}
+/* page de gauche : tout « À venir », qui défile seul, avec des fondus doux */
+.home.p0{height:100%;min-height:0;overflow:hidden;padding-top:0}
+.home.p0 .upscroll{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:4px 0 40px;scrollbar-width:none;
+  -webkit-mask-image:linear-gradient(#000 calc(100% - 44px),transparent);mask-image:linear-gradient(#000 calc(100% - 44px),transparent)}
+.home.p0 .upscroll.scrolled{-webkit-mask-image:linear-gradient(transparent,#000 36px,#000 calc(100% - 44px),transparent);mask-image:linear-gradient(transparent,#000 36px,#000 calc(100% - 44px),transparent)}
+.home.p0 .upscroll::-webkit-scrollbar{display:none}
+.home.p0 .uph{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin:6px 16px 2px}
+.home.p0 .uph h2{font-size:22px;font-weight:700;margin:0;color:#fff}
+.home.p0 .uph .upc-more{font-size:15px;font-weight:500;color:#fff;opacity:.92;padding:10px 0 10px 12px;background:none}
+.home.p0 .upfull>.secth:first-child{margin-top:14px}
+.upfull .empty{padding:18px 16px;color:var(--ink2)}
+/* le point de la saisie : un petit + */
+.dots button.home{background:none!important;position:relative}
+.dots button.home::before,.dots button.home::after{content:"";position:absolute;left:50%;top:50%;background:var(--ink3);border-radius:1px}
+.dots button.home::before{width:8px;height:1.8px;margin:-.9px 0 0 -4px}
+.dots button.home::after{width:1.8px;height:8px;margin:-4px 0 0 -.9px}
+.dots button.home.on::before,.dots button.home.on::after{background:var(--ink)}
+@media (min-width:900px){   /* ordinateur : la saisie, et « À venir » juste dessous ; repères et comptes à côté */
+  .pager{grid-auto-flow:row;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-rows:auto auto;align-items:start}
+  .pager:not(:has(.accpage)){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .pager>.pg:has(.p1){grid-column:1;grid-row:1}
+  .pager>.pg:has(.p0){grid-column:1;grid-row:2}
+  .pager>.pg:has(.p2){grid-column:2;grid-row:1 / 3}
+  .pager>.pg:has(.accpage){grid-column:3;grid-row:1 / 3}
+  .stage{--g:14px;height:auto!important}
+  .home.p0{height:auto}
+  .home.p0 .upscroll{max-height:52vh}
+  .home.p0 .uph h2{color:var(--ink)}
+  .home.p0 .uph .upc-more{color:var(--blue);opacity:1}
+}

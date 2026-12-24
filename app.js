@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.31';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.32';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -128,6 +128,7 @@ function localStore() {
 }
 
 // version d'essai : quelques exemples pour essayer « Mes comptes » (3 mois, jusqu'à aujourd'hui)
+
 function demoData() {
   const tk = todayK(), k0 = prevK(prevK(tk)), today = now().getDate();
   const C = { cc: 'd-cc', la: 'd-la', ld: 'd-ld', pf: 'd-pf', cf: 'd-cf' };
@@ -703,7 +704,7 @@ function toast(msg, action) {
   el.hidden = false;
   if (action) $('button', el).addEventListener('click', () => { el.hidden = true; action.fn(); });
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.hidden = true; }, action ? 6000 : 3000);
+  toastTimer = setTimeout(() => { el.hidden = true; }, action ? (action.ms || 6000) : 3000);
 }
 
 // position de la page quand une fenêtre s'ouvre : on y revient exactement en la fermant
@@ -1029,12 +1030,61 @@ function fitSheet() {
   pn.append(head, body); pn.classList.add('tall');
 }
 // même principe pour chaque page de l'accueil
+// place gardée pour le clavier sur la page de saisie : la plus grande hauteur déjà vue sur cet appareil (clavier lettres + suggestions),
+// sinon une estimation. La disposition ne dépend donc pas de l'ouverture du clavier : rien ne bouge quand il s'ouvre ou se ferme.
+const kbReserve = () => {
+  if (window.__kbTest) return window.__kbTest;
+  if (FINE()) return 0;
+  const seen = Number(localStorage.getItem('budget-kbh')) || 0;
+  return seen > 200 ? seen : Math.max(340, Math.round((window.screen?.height || window.innerHeight) * 0.39));
+};
+// la hauteur réelle du clavier, quand l'iPhone la donne : on la retient (et on replace une seule fois si elle diffère)
+window.visualViewport?.addEventListener('resize', () => {
+  if (FINE()) return;
+  const k = Math.round((window.__baseH || window.innerHeight) - window.visualViewport.height);
+  if (k < 200 || k > window.innerHeight * 0.7) return;
+  const seen = Number(localStorage.getItem('budget-kbh')) || 0;
+  if (k > seen + 6 || !seen) {
+    const cur = kbReserve(); localStorage.setItem('budget-kbh', String(k));
+    // plus grand que prévu : on replace tout de suite (Ajouter ne doit jamais être caché) ; sinon on attend le prochain repos, pour que rien ne bouge
+    if (k > cur + 6 || $('#stage')?.classList.contains('rest')) layoutHome();
+  }
+});
+function layoutHome() {
+  const p1 = $('.home.p1'), stage = $('#stage'); if (!p1 || !stage) return;
+  const hero = $('.hero', stage);
+  if (isDesk()) { stage.style.height = ''; stage.style.zoom = ''; stage.style.removeProperty('--rest'); return; }
+  const pg = p1.parentElement, top = pg.getBoundingClientRect().top, pgH = pg.clientHeight;
+  if (!pgH) return;
+  // zone de la scène : du haut de la page jusqu'au-dessus du clavier (avec marge), jamais plus bas que la page
+  // hauteur de l'écran sans clavier (si l'iPhone raccourcit la fenêtre pendant la saisie, on garde la hauteur d'avant)
+  const typing = document.activeElement?.matches?.('input, textarea');
+  const vh = typing && window.__baseH ? window.__baseH : (window.__baseH = window.innerHeight);
+  const kb = kbReserve(), H = Math.max(240, Math.min(pgH, vh - kb - 8 - top));
+  // le même espace partout : en haut, entre le motif et Prévu/Épingler, entre les lignes de choix, avant Ajouter, et en bas
+  stage.style.zoom = 1; stage.style.height = H + 'px'; stage.style.setProperty('--g', '0px');
+  const need = [...stage.children].reduce((t, c) => t + c.offsetHeight, 0), SLOTS = 5;
+  let g = (H - need) / SLOTS, z = 1;
+  if (g < 4) { g = 4; z = Math.max(0.8, H / (need + g * SLOTS)); }
+  g = Math.min(g, 34);
+  stage.style.setProperty('--g', g.toFixed(1) + 'px'); stage.dataset.kb = String(kb);
+  stage.style.zoom = z.toFixed(3); stage.style.height = Math.floor(H / z) + 'px';
+  // au repos : montant et motif au milieu de la scène (la scène garde sa place, seul le montant glisse)
+  const wasRest = stage.classList.contains('rest');
+  hero.style.transition = 'none'; stage.classList.remove('rest');
+  const hr = hero.getBoundingClientRect(), hc = hr.top + hr.height / 2 - top;
+  if (wasRest) stage.classList.add('rest');
+  void hero.offsetHeight; hero.style.transition = '';
+  stage.style.setProperty('--rest', ((H / 2 - hc) / z).toFixed(1) + 'px');   // au milieu de la zone au-dessus du clavier : sur la couleur, bien lisible
+}
 function fitPages() {
   if (isDesk()) { $$('#pager > .pg > *').forEach(m => { m.style.zoom = 1; m.style.minHeight = ''; m.classList.remove('tight'); }); return; }
   $$('#pager > .pg').forEach(pg => {
     const m = pg.firstElementChild; if (!m) return;
     m.style.zoom = 1; m.style.minHeight = ''; m.classList.remove('tight');
-    const avail = pg.clientHeight; let h = m.scrollHeight; if (!avail) return;
+    if (m.classList.contains('p0')) return;
+    let avail = pg.clientHeight; let h = m.scrollHeight; if (!avail) return;
+    if (m.classList.contains('p1')) { m.style.minHeight = ''; layoutHome(); return; }   // la saisie a sa propre disposition
     // vraiment trop petit (ex. virement + autre date sur un petit iPhone) : on cache les épinglés le temps de la saisie
     if (h * 0.68 > avail && m.querySelector('.pins') && ($('#other:not([hidden])', m) || $('#hMv:not([hidden])', m))) { m.classList.add('tight'); h = m.scrollHeight; }
     const z = h > avail ? Math.max(0.68, avail / h) : 1;
@@ -1042,6 +1092,7 @@ function fitPages() {
     m.style.minHeight = Math.floor(avail / z) + 'px';   // le reste de la hauteur se répartit entre les éléments
   });
 }
+window.__fit = () => fitPages();   // pour les essais (clavier simulé)
 let fitT;
 let lastW = window.innerWidth;
 const typing = () => { const a = document.activeElement; return !!a && (a.tagName === 'TEXTAREA' || (a.tagName === 'INPUT' && !a.readOnly && !['checkbox', 'radio', 'button'].includes(a.type))); };
@@ -1257,6 +1308,7 @@ function refreshSync() {
 // icônes dessinées en plus (style iOS)
 const SV = (d, w = 2) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 Object.assign(ICON, {
+  updown: '<svg class="kar" viewBox="0 0 12 22" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path class="ku" d="M2.5 7.5 6 4l3.5 3.5"/><path class="kd" d="M2.5 14.5 6 18l3.5-3.5"/></g></svg>',
   plus: SV('<path d="M12 5v14M5 12h14"/>', 2.6),
   chevD: SV('<path d="m6 9 6 6 6-6"/>', 2.5),
   chevR: SV('<path d="m9 6 6 6-6 6"/>', 2.5),
@@ -1306,7 +1358,7 @@ document.addEventListener('click', e => {
   const v = b.dataset.tab;
   const target = v === 'tableau' ? `#/tableau/${lastK()}` : v === 'recap' ? (sessionStorage.getItem('budget-rmode') === 'y' ? `#/recap/${lastK().slice(0, 4)}` : `#/recap/${lastK()}`) : `#/${v}`;
   if (v === '' && (location.hash === '' || location.hash === '#/' || location.hash === '#')) {   // déjà sur l'accueil : retour à la page de saisie
-    const pg = $('#pager'); if (pg) pg.scrollTo({ left: 0, behavior: 'smooth' });
+    const pg = $('#pager'); if (pg) pg.scrollTo({ left: homeX(), behavior: 'smooth' });
     setY(0, true);
     return;
   }
@@ -1317,6 +1369,7 @@ document.addEventListener('click', e => {
 // retour en arrière (geste du bord gauche de l'iPhone, bouton retour) : on revient là où on était,
 // même page de l'accueil, même position. Un onglet ou un lien repart du début.
 const NAVS = { stack: [], pos: {}, prev: null, tab: false };
+const homeX = () => { const pg = $('#pager'); return pg ? (window.__homeIdx || 0) * pg.clientWidth : 0; };
 const normHash = h => (!h || h === '#' || h === '#/') ? '#/' : h;
 
 function topBar(title, opts = {}) {
@@ -1428,7 +1481,7 @@ function route() {
   timeHints(app);
   const was = back && NAVS.pos[nh];
   if (was) {
-    const put = () => { const pg = $('#pager'); if (pg && was.x) pg.scrollTo({ left: was.x, behavior: 'instant' }); setY(was.y); };
+    const put = () => { const pg = $('#pager'); if (pg && was.x != null) pg.scrollTo({ left: was.x, behavior: 'instant' }); setY(was.y); };
     put(); requestAnimationFrame(put); setTimeout(put, 120);
   } else if (!S.keepScroll) window.scrollTo(0, 0);
   S.keepScroll = false;
@@ -1460,152 +1513,385 @@ window.addEventListener('offline', () => { S.online = false; onData(); });
 /* =========================================================
    Accueil : la barre de saisie
    ========================================================= */
+let GWK = null;   // le bouton dont la roulette est ouverte (son mot laisse la place à la roulette)
+function glassWheel(anchor, items, idx, opts) {
+  $('#gw')?.remove();
+  const ROW = 44, n = items.length, VIS = Math.min(5, Math.max(3, 2 * n - 1)), H = VIS * ROW;
+  const vv = window.visualViewport, vw = window.innerWidth, vh = vv ? vv.height : window.innerHeight, vt = vv ? vv.offsetTop : 0;
+  const word = () => { const k = (GWK && $(`.knob[data-k="${GWK}"] .kv`)) || anchor.querySelector('.kv') || anchor; const r = k.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const kr = anchor.getBoundingClientRect();
+  let [ax, ay] = word();
+  const W = Math.min(vw - 24, Math.max(kr.width + 40, 236));
+  const cy = ay - (opts.hold ? 62 : 0);   // au doigt : le choix se lit au-dessus du doigt
+  const top = Math.max(vt + 12, Math.min(vt + vh - H - 12, cy - H / 2));
+  const left = Math.max(12, Math.min(vw - W - 12, ax - W / 2));
+  const pre = opts.pre ? `<small>${esc(opts.pre)}</small>` : '';
+  const ov = document.createElement('div'); ov.id = 'gw';
+  ov.innerHTML = `<div class="gw" role="listbox">${items.map((x, i) => `<div class="gwi ${x.c || ''}" role="option" data-i="${i}"><span>${x.defer ? '' : pre}${x.dot ? `<i class="adot" style="background:${x.dot}"></i>` : ''}${esc(x.t)}</span></div>`).join('')}</div>`;
+  document.body.append(ov);
+  const gw = $('.gw', ov), rows = [...gw.children];
+  Object.assign(gw.style, { left: left + 'px', top: top + 'px', width: W + 'px', height: H + 'px' });
+  // nom trop long : un peu plus petit, puis sur deux lignes
+  rows.forEach(r => { const t = r.lastChild; if (t.scrollWidth > r.clientWidth - 24) { r.classList.add('sm'); if (t.scrollWidth > r.clientWidth - 24) r.classList.add('two'); } });
+  let pos = idx, cur = idx, done = false, anim = 0, s = 0, sAnim = 0;
+  const lim = p => p < 0 ? p * 0.3 : p > n - 1 ? (n - 1) + (p - (n - 1)) * 0.3 : p;
+  // s = 0 : la roulette est repliée sur le mot du bouton ; s = 1 : ouverte. Seuls les mots bougent, aucun fond.
+  const paint = () => {
+    const c0 = ay - top, x0 = ax - (left + W / 2), c = c0 + (H / 2 - c0) * s, dx = x0 * (1 - s);
+    for (let i = 0; i < n; i++) {
+      const d = i - pos, ad = Math.abs(d), r = rows[i];
+      if (ad > (VIS + 1) / 2) { r.style.opacity = 0; r.style.visibility = 'hidden'; continue; }
+      r.style.visibility = '';
+      const op = Math.max(0, 1 - ad * 0.34) * (ad < 0.5 ? 1 : s);
+      const sc = 1 + 0.1 * Math.max(0, 1 - ad) * s - Math.min(ad, 3) * 0.05 * s;
+      r.style.opacity = op.toFixed(3);
+      r.style.transform = `translate(${dx.toFixed(1)}px,${(c + d * ROW * s - ROW / 2).toFixed(1)}px) scale(${sc.toFixed(3)})`;
+    }
+    const k = Math.max(0, Math.min(n - 1, Math.round(pos)));
+    if (k !== cur) { cur = k; navigator.vibrate?.(4); rows.forEach((r, i) => r.classList.toggle('on', i === k)); }
+  };
+  rows[idx]?.classList.add('on');
+  const spread = (to, ms, then) => {
+    cancelAnimationFrame(sAnim); const from = s, t0 = performance.now();
+    const f = t => { const k = Math.min(1, (t - t0) / ms), e = to > from ? 1 - Math.pow(1 - k, 4) : k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; s = from + (to - from) * e; paint(); if (k < 1) sAnim = requestAnimationFrame(f); else then && then(); };
+    sAnim = requestAnimationFrame(f);
+  };
+  paint();
+  document.body.classList.add('gwon');
+  spread(1, 380);
+  const glide = (to, ms, then) => {
+    cancelAnimationFrame(anim); const from = pos, t0 = performance.now();
+    const f = now2 => { const k = Math.min(1, (now2 - t0) / ms), e = 1 - Math.pow(1 - k, 3); pos = from + (to - from) * e; paint(); if (k < 1) anim = requestAnimationFrame(f); else then && then(); };
+    anim = requestAnimationFrame(f);
+  };
+  const close = pick => {
+    if (done) return; done = true; cancelAnimationFrame(anim);
+    if (pick != null && pick !== idx) opts.onPick(pick);
+    pos = Math.max(0, Math.min(n - 1, Math.round(pos))); cur = -1; paint();
+    [ax, ay] = word();   // le mot a pu changer de largeur : la roulette se replie exactement sur lui
+    document.body.classList.remove('gwon');
+    ov.dataset.closing = '1';
+    ov.style.pointerEvents = 'none';   // pendant qu'elle se replie, le doigt atteint déjà les boutons
+    const fin = () => { cancelAnimationFrame(sAnim); if (!ov.isConnected) return; GWK = null; $$('.knob.gwsrc').forEach(k => k.classList.remove('gwsrc')); ov.remove(); opts.onClose?.(); };
+    ov.__finish = fin;
+    spread(0, 300, () => requestAnimationFrame(fin));
+  };
+  const opened = performance.now();
+  // au doigt (rester appuyé) : on glisse sans lever le doigt, on relâche = choisi
+  const DRAG = 30;
+  const api = {
+    move(y) { if (done) return; cancelAnimationFrame(anim); pos = lim(idx - (y - opts.y0) / DRAG); paint(); },
+    release() {
+      const k = Math.max(0, Math.min(n - 1, Math.round(pos)));
+      ov.dataset.closing = '1'; ov.style.pointerEvents = 'none';
+      ov.__finish = () => { cancelAnimationFrame(anim); close(k); ov.__finish(); };
+      glide(k, 170, () => setTimeout(() => close(k), 60));
+    }
+  };
+  // ouverte par un simple toucher : défiler (les mots suivent le doigt), toucher un choix, toucher à côté = fermer
+  let d = null, live = idx;
+  let tgt = idx;   // le choix visé (plusieurs flèches ou crans de molette à la suite)
+  const pick = k => { k = Math.max(0, Math.min(n - 1, k)); tgt = k; glide(k, 220, () => { if (k !== live && !items[k].defer) { live = k; opts.onPick(k); idx = k; } }); };   // « Autre date » : seulement quand on le choisit vraiment
+  ov.addEventListener('pointerdown', e => {
+    if (opts.hold && !done && performance.now() - opened < 400) return;
+    e.preventDefault();
+    if (!gw.contains(e.target)) { d = { out: true }; return; }
+    cancelAnimationFrame(anim); d = { y0: e.clientY, p0: pos, moved: false, s: [[performance.now(), e.clientY]] };
+    try { ov.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
+  });
+  ov.addEventListener('pointermove', e => {
+    if (!d || d.out) return; const dy = e.clientY - d.y0; if (Math.abs(dy) > 5) d.moved = true;
+    d.s.push([performance.now(), e.clientY]); if (d.s.length > 5) d.s.shift();
+    pos = lim(d.p0 - dy / ROW); paint();
+  });
+  ov.addEventListener('pointerup', e => {
+    const D = d; d = null; if (!D) return;
+    if (D.out) { if (performance.now() - opened > 350) close(null); return; }
+    if (!D.moved) { const k = s < 0.9 ? Math.round(pos) : Math.round(pos + (e.clientY - (top + H / 2)) / ROW); if (k < 0 || k > n - 1) return; if (k === Math.round(pos)) return close(items[k].defer ? k : null); return items[k].defer ? glide(k, 220, () => close(k)) : pick(k); }
+    const [t0, y0] = D.s[0], v = (D.s[D.s.length - 1][1] - y0) / Math.max(1, performance.now() - t0);
+    pick(Math.round(lim(pos - v * 140 / ROW)));
+  });
+  ov.addEventListener('wheel', e => { e.preventDefault(); if (opts.hold) return; d = null; pick(tgt + (e.deltaY > 0 ? 1 : -1)); }, { passive: false });
+  ov.addEventListener('contextmenu', e => e.preventDefault());
+  if (!opts.hold) {
+    gw.tabIndex = -1; if (FINE()) gw.focus({ preventScroll: true });   // téléphone : le clavier ouvert reste ouvert
+    const onKey = e => {
+      if (done) return document.removeEventListener('keydown', onKey, true);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); pick(tgt + (e.key === 'ArrowDown' ? 1 : -1)); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const k = tgt; cancelAnimationFrame(anim); pos = k; close(items[k]?.defer ? k : null); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(null); }
+    };
+    document.addEventListener('keydown', onKey, true);
+  }
+  return api;
+}
+
 function viewHome(app) {
   const d = now();
-  const lastMode = localStorage.getItem('budget-mode') || 'cb';
   const ON = accOn(), accSig = JSON.stringify(ON ? accList().map(a => [a.id, a.n, a.e, a.o]) : 0);
-  const SENS = ON ? sensList() : sensList().slice(0, 4);
   const NP = ON ? 3 : 2;
   app.innerHTML = `<div data-view="home" class="homeview">
     <div class="amb"></div>
     <header class="top home-top" data-nohist="1"><div class="tt"><div class="sub"><span id="dateLine">${esc(JOURS[d.getDay()])} ${d.getDate()} ${esc(MOIS[d.getMonth()].toLowerCase())}</span><span class="syncslot"></span></div><h1 class="large">Mon budget</h1></div>
       <div class="acts"><a href="#/notifications" aria-label="Notifications" class="icb bell">${ICON.bell}<span class="bellb" hidden></span></a><a href="#/recherche" aria-label="Rechercher" class="icb">${ICON.search}</a><a href="#/reglages" aria-label="Réglages" class="icb big">${ICON.gear}</a></div></header>
     ${banner()}
-    <div class="pager" id="pager"><div class="pg">
-    <main class="home p1">
-      <div class="card entry" id="entry">
-        <form class="fields" id="barForm" autocomplete="off">
-          <input id="montant" class="amt-in" type="text" inputmode="decimal" placeholder="0,00 €" enterkeyhint="next" aria-label="Montant">
-          <input id="motif" class="motif-in" type="text" placeholder="Motif (courses, loyer…)" enterkeyhint="done" aria-label="Motif">
-          <button type="submit" hidden></button>
-        </form>
-        ${segHtml('sens', SENS, -1, 'sens')}
-        ${payHtml('mode', ON ? null : lastMode)}
-        ${ON ? moveHtml('h') : ''}
-        <div class="when">${segHtml('quand', [['now', "Aujourd'hui"], ['other', 'Autre date']], 'now', 'pills')}
-          <div class="flagset"><label class="flag pv" title="Prévu : pas encore arrivé, ne compte pas tant que tu ne l'as pas confirmé"><input type="checkbox" id="hPr">${ICON.clock}<span>Prévu</span></label>
-          <label class="flag st" title="Épingler sur l'accueil" aria-label="Épingler"><input type="checkbox" id="hStar">${ICON.star}</label></div></div>
-        <div class="other" id="other" hidden>
-          <div class="drow"><span class="quick"><button type="button" data-back="1">Hier</button><button type="button" data-back="2">Avant-hier</button><button type="button" data-back="-1">Demain</button></span></div>
-          <div class="drow"><input type="text" readonly inputmode="none" class="dpin" id="oDate" placeholder="Choisir" aria-label="Date"><input type="text" readonly inputmode="none" class="tin" placeholder="00:00" id="oTime" aria-label="Heure"></div>
-        </div>
-        <div class="preview" id="preview">Note ce que tu viens de dépenser ou de recevoir.</div>
-        <button type="button" class="btn primary ok" id="btnOk" disabled>Valider</button>
+    <div class="pager" id="pager"><div class="pg"><main class="home p0" id="upPage"></main></div><div class="pg">
+    <main class="home p1 h2"><div class="stage rest" id="stage">
+      <form class="hero" id="barForm" autocomplete="off">
+        <input id="montant" class="amt-in" type="text" inputmode="decimal" placeholder="0,00 €" enterkeyhint="next" aria-label="Montant">
+        <input id="motif" class="motif-in" type="text" placeholder="Motif (courses, loyer…)" enterkeyhint="done" aria-label="Motif">
+        <button type="submit" hidden></button>
+      </form>
+      <div class="e3 rest" id="entry">
+        <div class="flags3"><label class="f3 pv" aria-label="Prévu : pas encore arrivé, ne compte pas tant que tu ne l'as pas confirmé"><input type="checkbox" id="hPr">${ICON.clock}<span>Prévu</span></label>
+          <label class="f3 st" aria-label="Épingler dans « À venir »"><input type="checkbox" id="hStar">${ICON.star}<span>Épingler</span></label></div>
+        <div class="knobs plain" id="knobs"></div>
+        <button type="button" class="ok vpill off" id="btnOk" disabled>Ajouter</button>
       </div>
-      <section class="upc pins" id="pins"></section>
-    </main></div>
+    </div></main></div>
     <div class="pg"><main class="home p2" id="infoPage"></main></div>
     ${ON ? '<div class="pg"><main class="home accpage" id="accPage"></main></div>' : ''}
     </div>
-    <div class="dots" id="dots" role="tablist">${['Saisie', 'À venir', 'Mes comptes'].slice(0, NP).map((l, i) => `<button type="button" class="${i ? '' : 'on'}" role="tab" aria-label="${l}" data-pg="${i}"></button>`).join('')}</div></div>`;
+    <div class="dots" id="dots" role="tablist">${['À venir', 'Saisie', 'Repères du mois', 'Mes comptes'].slice(0, NP + 1).map((l, i) => `<button type="button" class="${i === 1 ? 'on home' : ''}" role="tab" aria-label="${l}" data-pg="${i}"></button>`).join('')}</div></div>`;
 
-  const input = $('#motif'), amt = $('#montant'), prev = $('#preview');
-  const modeSeg = $('[data-seg="mode"]', app);
-  const sens = bindSeg(app, 'sens', () => refresh());
-  const mode = bindSeg(app, 'mode', v => { localStorage.setItem(ON ? 'budget-acc' : 'budget-mode', v); refresh(); });
-  const mv = ON ? bindMove(app, 'h', () => { sens.set(mv.kind()); refresh(); }) : null;
-  let lastKind = '-1';
-  const quand = bindSeg(app, 'quand', v => {
-    $('#other').hidden = v !== 'other';
-    if (v === 'other' && !$('#oDate').value) { const d2 = now(); d2.setDate(d2.getDate() - 1); $('#oDate').value = isoDate(d2); $('#oTime').value = hhmm(now()); }
+  const input = $('#motif'), amt = $('#montant');
+  // ----- l'état de la saisie -----
+  const SENS = sensList();
+  const ACCS = () => ON ? accList().map(a => ({ v: a.id, t: a.n, dot: accColor(a.id) })) : [{ v: 'cb', t: 'Carte' }, { v: 'esp', t: 'Espèces' }];
+  const last = localStorage.getItem('budget-acc');
+  const st = { kind: -1, acc: ON ? (last && S.profile.comptes[last] ? last : accDefault(false)) : (localStorage.getItem('budget-mode') || 'cb'), from: null, to: null, day: 0 };
+  const noon = off => { const x = now(); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() + off); return x; };
+  const DAYS = []; for (let i = -400; i <= 400; i++) DAYS.push(i);
+  const dayLabel = off => {
+    if (off === 0) return "Aujourd'hui"; if (off === -1) return 'Hier'; if (off === -2) return 'Avant-hier'; if (off === 1) return 'Demain';
+    const x = noon(off); return `${JOURS_C[x.getDay()]} ${x.getDate()} ${MOIS_C[x.getMonth()]}${x.getFullYear() !== now().getFullYear() ? ' ' + x.getFullYear() : ''}`;
+  };
+  function presetMove(kind) {
+    const l = accList(), banks = l.filter(a => !a.e), cash = l.filter(a => a.e);
+    const other = (x, pool) => (pool.find(a => a.id !== x) || l.find(a => a.id !== x) || l[0])?.id;
+    const from = kind === 'depot' ? accDefault(true) : accDefault(false);
+    st.from = from; st.to = kind === 'ret' ? other(from, cash) : kind === 'depot' ? other(from, banks) : other(from, S.profile.comptes[from]?.e ? cash : banks);
+  }
+  // les boutons : un par thème ; glisser haut / bas = choix suivant ou précédent, toucher = la roulette avec tous les choix
+  function knobList() {
+    // Type et Date toujours sur la 1re ligne ; dessous, le compte, ou De et Vers côte à côte : rien ne saute en changeant de type
+    const L = [{ k: 'type', l: 'Type', items: SENS.map(([v, t]) => ({ v, t, c: v === -1 ? 'neg' : v === 1 ? 'pos' : 'mv' })), get: () => st.kind, set: v => { st.kind = v; if (MOVE(v)) presetMove(v); } }];
+    const near = []; for (let i = -6; i <= 7; i++) near.push(i);
+    if (!near.includes(st.day)) { near.push(st.day); near.sort((a, b) => a - b); }
+    L.push({ k: 'date', l: 'Date', items: near.map(v => ({ v, t: dayLabel(v) })).concat([{ v: 'other', t: 'Autre date…', c: 'none', defer: true }]), get: () => st.day, set: v => { if (v === 'other') setTimeout(otherDate, 260); else st.day = v; } });
+    if (MOVE(st.kind) && ON) {
+      L.push({ k: 'from', l: 'De', pre: 'De', items: ACCS(), get: () => st.from, set: v => { st.from = v; } });
+      L.push({ k: 'to', l: 'Vers', pre: 'Vers', items: ACCS(), get: () => st.to, set: v => { st.to = v; } });
+    } else L.push({ k: 'acc', l: 'Compte', items: ACCS(), get: () => st.acc, set: v => { st.acc = v; localStorage.setItem('budget-acc', v); } });
+    return L;
+  }
+  let KN = [];
+  const ktHtml = (it, cls = '', pre = '') => it ? `<span class="kt ${cls} ${it.c || ''} ${pre || it.dot ? 'hasdot' : ''}">${pre ? `<small>${pre}</small>` : ''}<span class="kg">${it.dot ? `<i class="adot" style="background:${it.dot}"></i>` : ''}<span class="kn">${esc(it.t)}</span></span></span>` : `<span class="kt ${cls}"></span>`;
+  function drawKnobs() {
+    KN = knobList();
+    $('#knobs').innerHTML = KN.map(K => {
+      const i = Math.max(0, K.items.findIndex(x => x.v === K.get()));
+      return `<div class="knob" data-k="${K.k}" role="button" tabindex="0" aria-label="${esc(K.l)} : ${esc(K.items[i].t)}. Touche ou reste appuyé pour choisir.">
+        <span class="kv"><span class="ktrack">${ktHtml(K.items[i - 1], 'p', K.pre)}${ktHtml(K.items[i], '', K.pre)}${ktHtml(K.items[i + 1], 'n', K.pre)}</span></span>${ICON.updown}</div>`;
+    }).join('');
+    $$('#knobs .knob').forEach((el, j) => { const i = KN[j].items.findIndex(x => x.v === KN[j].get()); el.classList.toggle('first', i <= 0); el.classList.toggle('last', i >= KN[j].items.length - 1); el.classList.toggle('gwsrc', !!GWK && GWK === KN[j].k && !!$('#gw')); });
+    fitKt();
     refresh();
-  });
-  let cents = null;
+  }
+  function fitKt() {
+    $$('#knobs .kt:not(.p):not(.n)').forEach(t => {
+      const kn = $('.kn', t) || t, over = () => kn.scrollWidth > kn.clientWidth + 0.5 || t.scrollWidth > t.clientWidth + 0.5;
+      t.style.fontSize = ''; t.classList.remove('wrap');
+      let fs = 18; while (over() && fs > 14) { fs -= 1; t.style.fontSize = fs + 'px'; }
+      if (over()) t.classList.add('wrap');   // encore trop long : sur deux lignes, jamais coupé
+    });
+  }
+  // « Autre date » : la roulette de date habituelle
+  function otherDate() {
+    const inp = document.createElement('input'); inp.className = 'dpin'; inp.value = isoDate(noon(st.day));
+    inp.addEventListener('change', () => {
+      const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(inp.value); if (!m) return;
+      const t = noon(0), x = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
+      st.day = Math.round((x - t) / 86400000); drawKnobs();
+    });
+    dateOpen(inp);
+  }
+  // rester appuyé (0,25 s) ou glisser : la roulette de verre s'ouvre, on glisse, on relâche = choisi.
+  // Simple toucher : elle reste ouverte, on fait défiler ou on touche un choix ; toucher à côté ferme.
+  (() => {
+    const box = $('#knobs');
+    let g = null;
+    const kOf = el => [...box.children].indexOf(el);
+    const openFor = (j, hold, y0) => {
+      const K = KN[j], el = box.children[j];
+      const i0 = Math.max(0, K.items.findIndex(x => x.v === K.get()));
+      GWK = K.k; el.classList.add('gwsrc');
+      return glassWheel(el, K.items, i0, { hold, y0, pre: K.pre, onClose: refresh, onPick: i => { used = true; entryOpen = true; if (KN[j] === K || KN[j]?.k === K.k) { KN[j].set(K.items[i].v); drawKnobs(); } } });
+    };
+    box.addEventListener('contextmenu', e => { if (e.target.closest('.knob')) e.preventDefault(); });
+    box.addEventListener('pointerdown', e => {
+      let el = e.target.closest('.knob'); if (!el || (e.pointerType === 'mouse' && e.button)) return;
+      const old = $('#gw'); if (old && !old.dataset.closing) return;
+      if (old) { const j0 = kOf(el); old.__finish?.(); el = box.children[j0] || el; }   // une roulette qui se referme n'empêche pas le geste suivant
+      e.preventDefault();
+      el.classList.add('press'); try { el.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
+      g = { el, j: kOf(el), x0: e.clientX, y0: e.clientY, wheel: null, t: null, mouse: e.pointerType === 'mouse' };
+      if (!g.mouse) g.t = setTimeout(() => { if (g && !g.wheel) { g.wheel = openFor(g.j, true, g.y0); navigator.vibrate?.(8); } }, 250);
+    });
+    box.addEventListener('pointermove', e => {
+      if (!g) return;
+      if (g.wheel) { g.wheel.move(e.clientY); return; }
+      if (!g.mouse && Math.abs(e.clientY - g.y0) > 8) { clearTimeout(g.t); g.wheel = openFor(g.j, true, g.y0); g.wheel.move(e.clientY); }
+    });
+    const end = e => {
+      if (!g) return;
+      const G = g; g = null; clearTimeout(G.t); G.el.classList.remove('press');
+      if (G.wheel) { G.wheel.release(); return; }
+      if (e.type === 'pointercancel') return;
+      openFor(G.j, false);   // simple toucher
+    };
+    box.addEventListener('pointerup', end); box.addEventListener('pointercancel', end);
+    box.addEventListener('keydown', e => { const el = e.target.closest('.knob'); if (!el) return;
+      if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); openFor(kOf(el), false); } });
+  })();
 
-  function chosenDate() {
-    if (quand.get() !== 'other') return now();
-    const ds = $('#oDate').value; if (!ds) return null;
-    const [y, m, dd] = ds.split('-').map(Number);
-    const [hh, mi] = ($('#oTime').value || '12:00').split(':').map(Number);
-    return new Date(y, m - 1, dd, hh, mi);
-  }
-  function whenLabel(date) {
-    if (!date) return '';
-    const diff = Math.round((new Date(date).setHours(0, 0, 0, 0) - new Date().setHours(0, 0, 0, 0)) / 86400000);
-    return diff === 0 ? "aujourd'hui" : diff === -1 ? 'hier' : diff === 1 ? 'demain' : `le ${date.getDate()}/${pad(date.getMonth() + 1)}/${date.getFullYear()}`;
-  }
+  let cents = null, entryOpen = false, used = false;
+  // ils s'effacent seulement : après Valider, en touchant le fond sans montant, en quittant la page ou l'appli sans montant,
+  // ou avec la coche du clavier quand rien n'a été tapé ni choisi
+  const closeEntry = (force) => {
+    if (!force && (cents > 0 || $('#gw') || $('#tpov'))) return;
+    entryOpen = false; used = false;
+    const a = document.activeElement; if (a === amt || a === input) a.blur();
+    refresh();
+  };
   function refresh() {
+    if (!document.contains(amt)) return;   // la page a changé entre-temps
     const raw = amt.value.trim();
-    if (raw.startsWith('-') || raw.startsWith('−')) sens.set(-1);
-    else if (raw.startsWith('+')) sens.set(1);
     const a = parseAmount(raw);
     cents = a == null ? null : Math.abs(a);
-    const kind = sens.get(), isRet = MOVE(kind);
-    modeSeg.hidden = isRet;
-    if (mv) {
-      $('#hMv').hidden = !isRet;
-      if (isRet && kind !== lastKind && (kind !== mv.kind() || !mv.f.get())) mv.preset(kind);
-    }
-    lastKind = kind;
-    setTimeout(fitPages, 0);
-    const date = chosenDate();
-    const ok = cents != null && cents > 0 && !!date && !(mv && isRet && mv.same());
-    $('#btnOk').disabled = !ok;
-    const pv = $('#hPr').checked ? ' · prévu' : '';
-    if (!raw && !input.value.trim()) { prev.innerHTML = kind === 'ret' ? "Retrait : l'argent passe du compte aux espèces." : kind === 'depot' ? 'Dépôt : les espèces passent sur le compte.' : kind === 'vir' ? "Virement : de l'argent passe d'un compte à un autre." : 'Note ce que tu viens de dépenser ou de recevoir.'; return; }
-    if (!(cents > 0)) { prev.innerHTML = raw ? 'Montant non reconnu, ex : <b>4,50</b>' : 'Ajoute le montant.'; return; }
-    if (!date) { prev.innerHTML = 'Choisis une date.'; return; }
-    const motif = input.value.trim();
-    const w = ' · ' + esc(whenLabel(date)) + pv;
-    if (mv && isRet) {
-      if (mv.same()) { prev.innerHTML = 'Choisis deux comptes différents.'; return; }
-      prev.innerHTML = `${kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : 'Virement'} de <b>${esc(money(cents))}</b> : ${esc(accName(mv.f.get()))} → ${esc(accName(mv.t.get()))}${motif ? ' · ' + esc(motif) : ''}${w}`;
-      return;
-    }
-    if (mv) {
-      const v = cents * Number(kind), ac = mode.get();
-      prev.innerHTML = `${v < 0 ? 'Dépense' : 'Gain'} de <b class="${cls(v)}">${esc(money(Math.abs(v)))}</b>${motif ? ' · ' + esc(motif) : ''} · ${esc(accName(ac))}${w}`;
-      return;
-    }
-    if (kind === 'ret') { prev.innerHTML = `Retrait de <b>${esc(money(cents))}</b> : compte −, espèces +${motif ? ' · ' + esc(motif) : ''}${w}`; return; }
-    if (kind === 'depot') { prev.innerHTML = `Dépôt de <b>${esc(money(cents))}</b> : espèces −, compte +${motif ? ' · ' + esc(motif) : ''}${w}`; return; }
-    const v = cents * Number(sens.get());
-    prev.innerHTML = `${v < 0 ? 'Dépense' : 'Gain'} de <b class="${cls(v)}">${esc(money(Math.abs(v)))}</b>` +
-      `${motif ? ' · ' + esc(motif) : ''} · ${esc(mode.get() === 'esp' ? 'espèces' : 'carte')}${w}`;
+    $('#btnOk').disabled = !(cents > 0 && !(MOVE(st.kind) && ON && st.from === st.to));
+    $('#btnOk').classList.toggle('off', !(cents > 0 && !$('#btnOk').disabled));
+    // une fois affichés, les choix restent tant qu'on s'en sert ; fermer le clavier ou une roulette ne les efface pas
+    if (raw || input.value.trim() || [amt, input].includes(document.activeElement)) entryOpen = true;
+    const busy = entryOpen || cents > 0 || !!$('#tpov') || !!$('#gw');
+    $('#entry').classList.toggle('rest', !busy); $('#stage').classList.toggle('rest', !busy);
+    if (!busy && $('#stage').dataset.kb !== String(kbReserve())) layoutHome();   // hauteur du clavier apprise pendant la saisie : appliquée au repos
   }
+  amt.addEventListener('input', () => {
+    const raw = amt.value.trim();
+    if ((raw.startsWith('-') || raw.startsWith('−')) && st.kind !== -1) { st.kind = -1; drawKnobs(); }
+    else if (raw.startsWith('+') && st.kind !== 1) { st.kind = 1; drawKnobs(); }
+    refresh();
+  });
   input.addEventListener('input', refresh);
-  amt.addEventListener('input', refresh);
-  ['#oDate', '#oTime', '#hPr'].forEach(s => $(s).addEventListener(s === '#hPr' ? 'change' : 'input', refresh));
+  $('#hPr').addEventListener('change', () => { used = true; refresh(); });
+  $('#hStar').addEventListener('change', () => { used = true; refresh(); });
+  // toucher le fond vide de la page de saisie
+  $('.home.p1').addEventListener('pointerdown', e => {
+    if (e.target.closest('input,.knob,.f3,.ok,button,a')) return;
+    const a = document.activeElement;
+    if (a === amt || a === input) { a.blur(); return; }   // clavier ouvert : il se ferme, les choix restent
+    if (!(cents > 0)) closeEntry();   // clavier déjà fermé, rien tapé : les choix s'effacent
+  });
+  let sw = null;
+  $('.home.p1').addEventListener('touchstart', e => { const t = e.touches[0]; sw = e.touches.length === 1 && !e.target.closest('.knob') ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
+  $('.home.p1').addEventListener('touchmove', e => {
+    if (!sw) return; const t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
+    if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)) { sw = null; return; }   // c'est un changement de page
+    if (dy > 40 && dy > Math.abs(dx) * 1.5) { sw = null; const a = document.activeElement; if (a === amt || a === input) a.blur(); }
+  }, { passive: true });
+  const onVis = () => { if (!document.contains(amt)) return document.removeEventListener('visibilitychange', onVis); if (document.hidden && !(cents > 0)) closeEntry(true); };
+  document.addEventListener('visibilitychange', onVis);
+  window.__leaveEntry = () => { if (document.contains(amt) && !(cents > 0)) closeEntry(true); };
+  // toucher un choix, une icône ou Valider ne ferme pas le clavier (et rien ne disparaît sous le doigt)
+  const entry = $('#entry');
+  entry.addEventListener('touchstart', e => { if (e.target.closest('.knob,.f3,.ok')) { e.preventDefault(); entry.classList.add('touch'); } }, { passive: false });
+  let tdown = null;
+  entry.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') return; const t = e.target.closest('.f3,.ok'); if (t) { e.preventDefault(); tdown = t; } });
+  entry.addEventListener('pointerup', e => {
+    const t = tdown; tdown = null;
+    setTimeout(() => entry.classList.remove('touch'), 60);
+    if (!t || e.pointerType === 'mouse' || document.elementFromPoint(e.clientX, e.clientY)?.closest('.f3,.ok') !== t) return;
+    if (t.classList.contains('ok')) return save();
+    const cb = $('input', t); cb.checked = !cb.checked; cb.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  entry.addEventListener('pointercancel', () => { tdown = null; entry.classList.remove('touch'); refresh(); });
+  // une fenêtre de choix qui s'ouvre ou se ferme : on regarde à nouveau s'il faut garder les choix
+  const mo = new MutationObserver(() => { if (!document.contains(entry)) return mo.disconnect(); if (!$('#gw') && !$('#tpov')) refresh(); });
+  mo.observe(document.body, { childList: true });
+  // filet de sécurité : le clavier de l'iPhone s'est refermé mais la case garde le curseur → on la lâche
+  let kbSeen = false;
+  const onVV = () => {
+    if (!document.contains(entry)) return window.visualViewport.removeEventListener('resize', onVV);
+    if (FINE() || ![amt, input].includes(document.activeElement)) { kbSeen = false; return; }
+    const kb = window.innerHeight - window.visualViewport.height;
+    if (kb > 150) kbSeen = true; else if (kbSeen && kb < 80) { kbSeen = false; document.activeElement.blur(); }
+  };
+  window.visualViewport?.addEventListener('resize', onVV);
+
+  [amt, input].forEach(x => { x.addEventListener('focus', refresh); x.addEventListener('blur', () => { kbSeen = false; setTimeout(refresh, 120); }); });
   amt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); input.focus(); } });
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); if (!amt.value.trim()) amt.focus(); else save(); } });
+  input.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return; e.preventDefault();
+    if (cents > 0) return save();
+    input.blur();   // la coche ferme le clavier, les choix restent
+  });
   $('#barForm').addEventListener('submit', e => { e.preventDefault(); save(); });
   $('#btnOk').addEventListener('click', save);
 
   function save() {
     if ($('#btnOk').disabled) return;
-    const date = chosenDate(); if (!date) return;
-    const kind = sens.get(), isRet = MOVE(kind);
+    const kind = st.kind, isRet = MOVE(kind);
+    const date = now(); if (st.day) date.setDate(date.getDate() + st.day);   // l'heure de maintenant, comme avant
     const v = isRet ? cents : cents * Number(kind);
     const k = mkey(date.getFullYear(), date.getMonth() + 1);
     const id = newId();
-    const op = { j: date.getDate(), m: input.value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : kind === 'vir' ? 'Virement' : ''), v, p: isRet ? kind : mode.get(), t: hhmm(date), c: Date.now() };
-    if (mv && isRet) { op.p = mv.kind(); op.a = mv.f.get(); op.b = mv.t.get(); }
-    else if (mv) Object.assign(op, payGet(mode));
+    const op = { j: date.getDate(), m: input.value.trim() || (kind === 'ret' ? 'Retrait' : kind === 'depot' ? 'Dépôt' : kind === 'vir' ? 'Virement' : ''), v, p: isRet ? kind : 'cb', t: hhmm(date), c: Date.now() };
+    if (ON && isRet) { op.p = moveKind(st.from, st.to); op.a = st.from; op.b = st.to; }
+    else if (ON) { op.p = S.profile.comptes[st.acc]?.e ? 'esp' : 'cb'; op.a = st.acc; }
+    else { op.p = st.acc === 'esp' ? 'esp' : 'cb'; localStorage.setItem('budget-mode', op.p); }
     if ($('#hStar').checked) op.s = true;
     if ($('#hPr').checked) op.pr = true;
-    setOp(k, id, op).then(() => toast(`Noté ${whenLabel(date)} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}`, { label: 'Annuler', fn: () => delOp(k, id) }), () => {});
-    input.value = ''; amt.value = ''; sens.set(-1); quand.set('now'); $('#other').hidden = true; $('#hStar').checked = false; $('#hPr').checked = false; $('#oDate').value = '';
-    refresh();
-    if (FINE()) amt.focus({ preventScroll: true }); else document.activeElement?.blur?.();   // téléphone : le clavier se ferme après « Valider »
+    const when = st.day === 0 ? "aujourd'hui" : st.day === -1 ? 'hier' : st.day === 1 ? 'demain' : 'le ' + dayLabel(st.day);
+    if (!FINE()) document.activeElement?.blur?.();   // le clavier se ferme d'abord, puis les choix s'effacent
+    setOp(k, id, op).then(() => toast(`Noté ${when} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}`, { label: 'Annuler', fn: () => delOp(k, id) }), () => {});
+    input.value = ''; amt.value = ''; st.kind = -1; st.day = 0; $('#hStar').checked = false; $('#hPr').checked = false;
+    entryOpen = !!FINE(); used = false;
+    drawKnobs();
+    if (FINE()) amt.focus({ preventScroll: true }); else document.activeElement?.blur?.();
   }
-  $$('#other [data-back]').forEach(b => b.addEventListener('click', () => {
-    const d2 = now(); d2.setDate(d2.getDate() - Number(b.dataset.back)); $('#oDate').value = isoDate(d2); refresh();
-  }));
-  bindUpcoming($('#pins'), 'pins');
+  drawKnobs();
   bindPager(app);
   if (FINE()) setTimeout(() => amt.focus({ preventScroll: true }), 50);   // ordinateur seulement : sur téléphone, le clavier ne sort que si on touche une case
   return () => {
     if (accOn() !== ON || JSON.stringify(accOn() ? accList().map(a => [a.id, a.n, a.e, a.o]) : 0) !== accSig) return route();
     const b = $('.banner', app); const nb = banner();
     if ((b ? b.outerHTML : '') !== nb) { if (b) b.remove(); if (nb) $('.top', app).insertAdjacentHTML('afterend', nb); }
-    drawUpcoming($('#pins'), 'pins');
+    drawUpPage();
     drawInfoPage();
     if (ON) drawAccPage();
     fitPages();
   };
 }
 
-/* ---------- accueil, page 2 : le mois jour par jour, les repères, à venir ---------- */
+/* ---------- accueil, page de gauche : tout « À venir » ---------- */
+function drawUpPage() {
+  const el = $('#upPage'); if (!el) return;
+  if (!el.__init) {
+    el.__init = 1;
+    el.innerHTML = `<div class="upscroll"><div class="uph"><h2>À venir</h2><button type="button" class="upc-more" id="upAll"></button></div><section class="upc upfull" id="upFull"></section></div>`;
+    el.addEventListener('click', e => {
+      if (e.target.closest('#upAll')) upcomingSheet('soon');
+    });
+    // fondu doux en haut seulement quand la liste a défilé
+    const sc = $('.upscroll', el), top = () => sc.classList.toggle('scrolled', sc.scrollTop > 2);
+    sc.addEventListener('scroll', top, { passive: true });
+  }
+  { const u = upcomingItems(), n = u.pinned.length + u.todo.length + u.soon.length, b = $('#upAll', el); b.hidden = !n; b.textContent = `Voir tout (${n})`; }
+  drawUpcoming($('#upFull', el), 'left');
+}
+
+/* ---------- accueil, page 2 : le mois jour par jour, les repères ---------- */
 function drawInfoPage() {
   const el = $('#infoPage'); if (!el) return;
   const d = now(), td = d.getDate(), tk = todayK(), [y, m] = kParts(tk);
@@ -1661,12 +1947,10 @@ function drawInfoPage() {
       <div class="tile"><div class="k">Fin de mois</div><div class="cap">estimation</div><div class="big b">${esc(eur0(fin))}</div><div class="cap">cagnotte prévue</div></div>
       <button type="button" class="tile" data-go="#/recurrents"><div class="k">Reste à payer</div><div class="cap">d'ici la fin du mois</div><div class="big o">${esc(eur0(resteDep))}</div><div class="cap">${nReste ? `${nReste} paiement${nReste > 1 ? 's' : ''}` : 'tout est passé'}</div></button>
       <button type="button" class="tile" data-go="#/recap/${y}"><div class="k">Épargné</div><div class="cap">${esc(fromLbl)}</div><div class="big t">${esc(eur0(ytd || 0))}</div><div class="cap">${lyPct == null ? 'pas encore de comparaison' : `${lyPct >= 0 ? '+' : '−'}${Math.abs(lyPct)} % vs ${y - 1}`}</div></button>
-    </div>
-    <section class="upc soon" id="upcSoon"></section>`;
-  if (holdPage(el, drawInfoPage) || el.__html === html) return;
+    </div>`;
+  if (holdPage(el, drawInfoPage) || el.__html === html) { const up = $('#upcSoon', el); if (up) drawUpcoming(up, 'soon'); return; }
   el.__html = html; el.innerHTML = html;
   fitNums(el);
-  drawUpcoming($('#upcSoon'), 'soon');
   $('#chart', el).addEventListener('click', e => {
     const b = e.target.closest('.cd'); if (!b) return;
     const dd = Number(b.dataset.d), x = days[dd - 1];
@@ -1704,13 +1988,16 @@ function bindPager(app) {
   const at = () => Math.round(pg.scrollLeft / Math.max(1, pg.clientWidth));
   // pages 2 et 3 : barres et chiffres attendent, cachés, puis se déploient en douceur quand la page est bien arrivée
   const pages = [...pg.children];
-  if (!isDesk() && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) pages.slice(1).forEach(x => x.classList.add('pre'));
+  const HOME = Math.max(0, pages.findIndex(x => x.querySelector('.p1'))); window.__homeIdx = HOME;
+  if (!isDesk()) pg.scrollLeft = HOME * pg.clientWidth;
+  if (!isDesk() && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) pages.slice(HOME + 1).forEach(x => x.classList.add('pre'));
   const mark = () => {
     const i = at(); dots.forEach((b, j) => { b.classList.toggle('on', j === i); b.setAttribute('aria-selected', j === i); });
     if (isDesk()) return;
     const w = Math.max(1, pg.clientWidth);
+    if (i !== HOME) { dropFocus(); window.__leaveEntry?.(); }   // on quitte la saisie : le clavier se ferme (les choix aussi, sans montant)
     pages.forEach((x, j) => {
-      if (!j) return;
+      if (j <= HOME) return;
       const vis = 1 - Math.min(1, Math.abs(pg.scrollLeft - j * w) / w);
       if (vis >= .6 && x.classList.contains('pre')) pageIn(x);
       else if (vis <= .02 && !x.classList.contains('pre') && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) { x.classList.remove('pin'); x.classList.add('pre'); }
@@ -1730,7 +2017,8 @@ function bindPager(app) {
     if (e.target.closest('#upcAll')) return upcomingSheet('soon');
     const g = e.target.closest('[data-go]'); if (g) location.hash = g.dataset.go;
   });
-  bindUpcoming($('#infoPage'), 'soon', true);
+  bindUpcoming($('#upFull') || drawUpPage() || $('#upFull'), 'left', true);
+  drawUpPage();
   drawInfoPage();
   if ($('#accPage')) drawAccPage();
   fitPages();
@@ -1888,11 +2176,15 @@ function bindUpcoming(el, mode = 'all', noDraw = false) {
     const id = b.dataset.star || b.dataset.open, k = b.dataset.k;
     if (id.startsWith('r:')) {
       const rid = id.slice(2), r = S.profile.recurrents?.[rid]; if (!r) return;
-      if (st) { store.mergeProfile({ recurrents: { [rid]: { s: !r.s } } }); toast(r.s ? 'Retiré des épinglés.' : 'Épinglé : il sera toujours affiché dans « À venir ».'); }
+      if (st) { const was = !!r.s; store.mergeProfile({ recurrents: { [rid]: { s: !was } } });
+        if (was) toast('Retiré des épinglés', { label: 'Annuler', ms: 8000, fn: () => { store.mergeProfile({ recurrents: { [rid]: { s: true } } }); if (el.closest('#sheet')) setTimeout(() => drawUpcoming(el, mode), 0); } });
+        else toast('Épinglé : il reste en tête de « À venir ».'); }
       else recManageSheet(rid, r);
     } else {
       const o = S.months[k]?.ops?.[id]; if (!o) return;
-      if (st) { setOp(k, id, { ...o, s: !o.s }); toast(o.s ? 'Retiré des épinglés.' : 'Épinglé dans « À venir ».'); }
+      if (st) { const was = !!o.s; setOp(k, id, { ...o, s: !was });
+        if (was) toast('Retiré des épinglés', { label: 'Annuler', ms: 8000, fn: () => { const o2 = S.months[k]?.ops?.[id]; if (o2) setOp(k, id, { ...o2, s: true }); if (el.closest('#sheet')) setTimeout(() => drawUpcoming(el, mode), 0); } });
+        else toast('Épinglé dans « À venir ».'); }
       else opSheet({ k, id, op: o });
     }
     if (st && el.closest('#sheet')) setTimeout(() => drawUpcoming(el, mode), 0);
@@ -2835,6 +3127,17 @@ function runSearch(q, scope, k, y, keep) {
    ========================================================= */
 function drawUpcoming(el, mode = 'all') {
   if (!el) return;
+  const before = new Map($$('.upc-item', el).map(r => [r.dataset.id, r.getBoundingClientRect().top]));
+  drawUpcoming0(el, mode);
+  if (!before.size) return;
+  const z = parseFloat(getComputedStyle(el.closest('main') || el).zoom) || 1;
+  $$('.upc-item', el).forEach(r => {
+    const y0 = before.get(r.dataset.id), y1 = r.getBoundingClientRect().top;
+    if (y0 == null) r.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.22,1,.36,1)' });
+    else if (Math.abs(y0 - y1) > 1) r.animate([{ transform: `translateY(${(y0 - y1) / z}px)` }, { transform: 'none' }], { duration: 480, easing: 'cubic-bezier(.22,1,.36,1)' });
+  });
+}
+function drawUpcoming0(el, mode) {
   const { pinned, soon, todo } = upcomingItems();
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const dayLbl = dt => {
@@ -2842,7 +3145,7 @@ function drawUpcoming(el, mode = 'all') {
     const base = n === 0 ? "Aujourd'hui" : n === 1 ? 'Demain' : `${JOURS[dt.getDay()].slice(0, 3)}. ${dt.getDate()} ${MOIS_C[dt.getMonth()]}`;
     return n > 1 ? `${base} · dans ${n} j` : base;
   };
-  const row = it => `<div class="row upc-item ${it.star ? 'is-star' : ''} ${it.pr ? 'is-pv' : ''}">
+  const row = it => `<div class="row upc-item ${it.star ? 'is-star' : ''} ${it.pr ? 'is-pv' : ''}" data-id="${esc(it.id)}:${it.k}">
       <button type="button" class="upc-star" data-star="${esc(it.id)}" data-k="${it.k}" aria-label="${it.star ? 'Retirer des épinglés' : 'Épingler'}">${it.star ? ICON.starF : ICON.star}</button>
       <span class="in"><button type="button" class="upc-main tx" data-open="${esc(it.id)}" data-k="${it.k}">
         <b>${esc(it.m || 'Sans motif')}</b>
@@ -2855,13 +3158,25 @@ function drawUpcoming(el, mode = 'all') {
     el.innerHTML = pinned.length ? `${head('Épinglés', pinned.length, 'pins')}<div class="list">${pinned.slice(0, MAX).map(row).join('')}</div>` : '';
     return;
   }
-  if (mode === 'soon') {   // page 2 : prévus à confirmer + 30 prochains jours, 3 au plus
+  if (mode === 'soon') {   // page 2 : les épinglés d'abord (2 au plus), puis prévus à confirmer + 30 prochains jours, 3 lignes
+    const pins2 = pinned.slice(0, 2), items = [...pins2, ...todo, ...soon], total = pinned.length + todo.length + soon.length;
+    el.innerHTML = head('À venir', total, 'soon') +
+      `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty">Rien de prévu d\'ici la fin du mois prochain.</div>'}</div>`;
+    return;
+  }
+  if (mode === 'left') {
+    el.innerHTML = !pinned.length && !todo.length && !soon.length ? '<div class="empty">Rien de prévu d\'ici la fin du mois prochain.</div>' :
+      (pinned.length ? `<div class="secth">Épinglés</div><div class="list">${pinned.map(row).join('')}</div>` : '') +
+      (todo.length ? `<div class="secth">Prévus à confirmer</div><div class="list">${todo.map(row).join('')}</div>` : '') + byMonth(soon);
+    return;
+  }
+  if (mode === 'soon-old') {
     const items = [...todo, ...soon];
     el.innerHTML = head('À venir', items.length, 'soon') +
       `<div class="list">${items.length ? items.slice(0, MAX).map(row).join('') : '<div class="empty">Rien de prévu d\'ici la fin du mois prochain.</div>'}</div>`;
     return;
   }
-  el.innerHTML = (mode !== 'soon-all' && pinned.length ? `<div class="secth">Épinglés</div><div class="list">${pinned.map(row).join('')}</div>` : '') +
+  el.innerHTML = (pinned.length ? `<div class="secth">Épinglés</div><div class="list">${pinned.map(row).join('')}</div>` : '') +
     (mode !== 'pins-all' && todo.length ? `<div class="secth">Prévus à confirmer</div><div class="list">${todo.map(row).join('')}</div>` : '') +
     (mode !== 'pins-all' ? byMonth(soon) : '');
   function byMonth(list) {   // un sous-titre par mois : le reste de ce mois-ci, puis le mois prochain
@@ -3362,8 +3677,8 @@ function accMgrHtml() {
 const GUIDE_VERSION = 1;
 const GUIDE_EXISTING = true;
 const GUIDE = [
-  { hash: '#/', sel: '#entry', text: 'Note ici chaque dépense ou gain : un motif, un montant, la date, puis Valider.' },
-  { hash: '#/', sel: '#dots', text: "Glisse vers la gauche pour voir tes paiements à venir, tes repères du mois et tes comptes. Marque un paiement comme prévu : il reste en jaune et ne compte pas tant que tu ne l'as pas confirmé. Touche l'étoile pour épingler les plus importants." },
+  { hash: '#/', sel: '#barForm', text: 'Note ici chaque dépense ou gain : touche le montant, choisis le type, le compte et la date, puis Ajouter.' },
+  { hash: '#/', sel: '#dots', text: "Glisse vers la gauche pour voir tes repères du mois et tes comptes, vers la droite pour tes paiements à venir. Marque un paiement comme prévu : il reste en jaune et ne compte pas tant que tu ne l'as pas confirmé. Touche l'étoile pour épingler les plus importants." },
   { hash: '#/', sel: '#tabs [data-tab="recurrents"]', text: 'Loyer, abonnements, salaire : note-les ici une seule fois et choisis la fréquence. Ils s\'ajoutent tout seuls à tes mois.' },
   { hash: '#/reglages', sel: '#accCard', text: 'Tes comptes : compte courant, espèces, et ceux que tu ajoutes (livret, coffre…). Touche un compte pour voir son historique.' },
   { hash: () => `#/tableau/${todayK()}`, sel: '#mt', anchor: '.stick', text: 'Retrouve ici ton mois, jour par jour. Touche une case pour la modifier. Tes totaux restent affichés en bas.', text2: 'Glisse le nom du mois pour en changer, ou touche-le pour choisir.' }
@@ -3436,7 +3751,7 @@ function startGuide(manual) {
   const g = document.createElement('div'); g.id = 'guide';
   g.innerHTML = `<div class="hole"></div><div class="bub" role="dialog" aria-live="polite"><div class="gn"></div><p class="gt"></p><p class="gt2"></p><div class="gb"><button type="button" class="skip">Passer</button><button type="button" class="next">Suivant</button></div></div>`;
   document.body.append(g);
-  const end = () => { localStorage.setItem(guideKey(), String(GUIDE_VERSION)); g.remove(); window.removeEventListener('resize', place); if (location.hash !== '#/' && location.hash !== '') location.hash = '#/'; else { const pg = $('#pager'); if (pg) pg.scrollTo({ left: 0 }); } };
+  const end = () => { localStorage.setItem(guideKey(), String(GUIDE_VERSION)); g.remove(); window.removeEventListener('resize', place); if (location.hash !== '#/' && location.hash !== '') location.hash = '#/'; else { const pg = $('#pager'); if (pg) pg.scrollTo({ left: homeX() }); } };
   function place() {
     const st = GUIDE[i], el = $(st.sel), hole = $('.hole', g), bub = $('.bub', g);
     if (!el) { hole.style.cssText = 'opacity:0'; bub.style.cssText = 'left:16px;right:16px;top:30%'; return; }
@@ -3463,7 +3778,7 @@ function startGuide(manual) {
     $('.skip', g).hidden = i === GUIDE.length - 1;
     g.classList.add('wait');
     const cur = location.hash || '#/';
-    const go = () => setTimeout(() => { if (i === 0 || i === 1) { const pg = $('#pager'); if (pg) pg.scrollTo({ left: 0 }); } window.scrollTo(0, 0); requestAnimationFrame(() => { place(); g.classList.remove('wait'); }); }, cur === h ? 60 : 380);
+    const go = () => setTimeout(() => { if (i === 0 || i === 1) { const pg = $('#pager'); if (pg) pg.scrollTo({ left: homeX() }); } window.scrollTo(0, 0); requestAnimationFrame(() => { place(); g.classList.remove('wait'); }); }, cur === h ? 60 : 380);
     if (cur !== h && !(h === '#/' && (cur === '#' || cur === ''))) location.hash = h;
     go();
   }
