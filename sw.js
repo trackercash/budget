@@ -1,7 +1,7 @@
 // Garde l'appli disponible même sans réseau (dans la rue, dans le métro…), et la met à jour toute seule.
 // Une version = un cache complet. La nouvelle version n'est utilisée qu'une fois TOUS ses fichiers téléchargés :
 // si le réseau coupe en route, l'ancienne continue de marcher, sans jamais mélanger deux versions.
-const VERSION = 'v1.37';
+const VERSION = 'v1.38';
 const BUILD = 1;
 const CACHE = 'budget-' + VERSION + '.' + BUILD;
 const SHELL = ['./', './index.html', './style.css', './app.js', './config.js', './manifest.webmanifest',

@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.37';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.38';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -1592,7 +1592,7 @@ function glassWheel(anchor, items, idx, opts) {
     const lh = parseFloat(ts.lineHeight), fs = parseFloat(ts.fontSize) || 15.5, rect = t.getBoundingClientRect();
     if (lh > 0) g.style.lineHeight = (lh / fs).toFixed(4) + 'em';   // même hauteur de ligne que le bouton
     xf = -1;
-    if (!opts.wrapCopy && t.scrollWidth > t.clientWidth + 1) {
+    if (!opts.wrapCopy && (t.closest?.('.kt')?.classList.contains('cut') || t.scrollWidth > t.clientWidth + 0.5)) {
       const gfs = parseFloat(getComputedStyle(g).fontSize) || FS, wb = (rect.width / (tfs / gfs)).toFixed(2) + 'px';
       Object.assign(g.style, { display: 'inline-block', verticalAlign: 'top', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', transition: 'none' });
       if (closing) {   // repli : le nom est déjà coupé, à la largeur du bouton, dès le départ
@@ -1625,17 +1625,20 @@ function glassWheel(anchor, items, idx, opts) {
   };
   const bgAt = sv => Math.min(1, sv * 1.15);
   // le verre : arrive après le départ des mots, repart avant qu'ils rentrent dans la bulle
-  const plAt = sv => { const o = Math.max(0, Math.min(1, (sv - 0.18) / 0.62)); return { o, tf: `scale(${(0.9 + 0.1 * Math.min(1, sv)).toFixed(4)})` }; };
+  const plEdge = (sv, pv) => { const c0 = ay - top, c = c0 + (H / 2 - c0) * sv;
+    return [Math.max(0, c - pv * ROW * sv - ROW / 2) - 8, Math.min(H, c + (n - 1 - pv) * ROW * sv + ROW / 2) + 8]; };
+  const plAt = (sv, pv) => { const o = Math.max(0, Math.min(1, (sv - 0.18) / 0.62)), [t, b] = plEdge(sv, pv);
+    return { o, tf: `scale(${(0.9 + 0.1 * Math.min(1, sv)).toFixed(4)})`, y: top + t, h: Math.max(ROW, b - t), or: `${(ax - pl.__x).toFixed(1)}px ${(ay - top - t).toFixed(1)}px` }; };
   // un trait entre deux choix, qui défile avec eux
   const sepAt = (i, sv, pv) => {
     const d = i + 0.5 - pv, ad = Math.abs(d), c0 = ay - top, c = c0 + (H / 2 - c0) * sv;
     const o = ad > (VIS - 1) / 2 + 0.05 ? 0 : Math.max(0, 1 - ad * 0.25);
-    return { o, tf: `translateY(${(8 + c + d * ROW * sv).toFixed(2)}px)` };
+    return { o, tf: `translateY(${(c + d * ROW * sv - plEdge(sv, pv)[0]).toFixed(2)}px)` };
   };
   const R = (VIS - 1) / 2, more = () => { mUp.classList.toggle('on', pos > R + 0.4); mDn.classList.toggle('on', (n - 1) - pos > R + 0.4); };
   const paint = () => {
     bg.style.opacity = bgAt(s).toFixed(3);
-    { const p = plAt(s); pl.style.opacity = p.o.toFixed(3); pl.style.transform = p.tf; }
+    { const p = plAt(s, pos); pl.style.opacity = p.o.toFixed(3); pl.style.transform = p.tf; pl.style.top = p.y.toFixed(2) + 'px'; pl.style.height = p.h.toFixed(2) + 'px'; pl.style.transformOrigin = p.or; }
     seps.forEach((e, i) => { const st = sepAt(i, s, pos); e.style.opacity = st.o.toFixed(3); e.style.transform = st.tf; });
     more();
     for (let i = 0; i < n; i++) {
@@ -1666,7 +1669,7 @@ function glassWheel(anchor, items, idx, opts) {
       rows.forEach((r, i) => { const st = rowAt(i, sv, pv); let o = st.o; if (i === xf) o *= to === 0 ? (k < 0.62 ? 1 : Math.max(0, 1 - (k - 0.62) / 0.3)) : Math.min(1, k / 0.3);
         kf[i].push({ offset: k, opacity: o, transform: st.tf || 'translate(0,-999px)' }); });
       bk.push({ offset: k, opacity: bgAt(sv) });
-      const p = plAt(sv); pk.push({ offset: k, opacity: p.o, transform: p.tf });
+      const p = plAt(sv, pv); pk.push({ offset: k, opacity: p.o, transform: p.tf, top: p.y.toFixed(2) + 'px', height: p.h.toFixed(2) + 'px', transformOrigin: p.or });
       seps.forEach((e, i) => { const st = sepAt(i, sv, pv); sk[i].push({ offset: k, opacity: st.o, transform: st.tf }); });
     }
     rows.forEach((r, i) => { if (kf[i].some(f => f.opacity > 0)) r.style.visibility = ''; });
@@ -2155,11 +2158,11 @@ function tipShow(t, done) {
   requestAnimationFrame(() => { place(); requestAnimationFrame(() => g.classList.remove('wait')); });
 }
 
-/* v1.37 : place gardée sous les listes des Outils = hauteur réelle de la bulle du bas */
+/* v1.38 : place gardée sous les listes des Outils = hauteur réelle de la bulle du bas */
 const sumRO = window.ResizeObserver ? new ResizeObserver(es => { for (const e of es) { const b = e.target, pg = b.closest('.tools'); if (!pg) continue; const r = b.getBoundingClientRect(); pg.style.setProperty('--sumh', Math.ceil(window.innerHeight - r.top + 16) + 'px'); } }) : null;
 new MutationObserver(() => { $$('.tools .tsum').forEach(b => { if (!b.__ro && sumRO) { b.__ro = 1; sumRO.observe(b); } }); }).observe(document.getElementById('app') || document.body, { childList: true, subtree: true });
 
-/* v1.37 : page « À venir » : le haut de page (date, Mon budget, boutons, bandeau) est recopié en tête de la liste.
+/* v1.38 : page « À venir » : le haut de page (date, Mon budget, boutons, bandeau) est recopié en tête de la liste.
    La liste défile toute seule (défilement du système, rebond compris) : tout bouge d'un seul bloc, sans calcul pendant le geste.
    Sur la page À venir posée, la copie remplace le vrai haut ; pendant un glissement vers la saisie, le vrai haut revient. */
 function upFull() {
@@ -2213,6 +2216,27 @@ function upFull() {
     const cp = document.createElement('div'); cp.className = 'upclone'; cp.setAttribute('aria-hidden', 'true');
     sc.prepend(cp);
     sc.addEventListener('scroll', state, { passive: true });
+    if (!sc.__lock) {   // un seul sens à la fois
+      sc.__lock = 1;
+      let g = null, snapT = 0;
+      const snapBack = () => { clearTimeout(snapT); snapT = setTimeout(() => { pager.style.scrollSnapType = ''; }, 520); };
+      sc.addEventListener('touchstart', e => { if (e.touches.length !== 1) { g = null; return; } const t = e.touches[0]; g = { x: t.clientX, y: t.clientY, l0: pager.scrollLeft, mode: null, s: [[performance.now(), t.clientX]] }; }, { passive: true });
+      sc.addEventListener('touchmove', e => {
+        if (!g || e.touches.length !== 1) return;
+        const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+        if (!g.mode) { if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) { g.mode = 'h'; clearTimeout(snapT); pager.style.scrollSnapType = 'none'; g.x = t.clientX; } else if (Math.abs(dy) > 8) g.mode = 'v'; }
+        if (g.mode !== 'h') return;
+        const w = pager.clientWidth; pager.scrollLeft = Math.max(0, Math.min(w, g.l0 - (t.clientX - g.x)));
+        g.s.push([performance.now(), t.clientX]); if (g.s.length > 5) g.s.shift();
+      }, { passive: true });
+      const end = () => {
+        const G = g; g = null; if (!G || G.mode !== 'h') return;
+        const w = pager.clientWidth, [t0, x0] = G.s[0], [t1, x1] = G.s[G.s.length - 1], v = (x1 - x0) / Math.max(1, t1 - t0);
+        const go = pager.scrollLeft > w * 0.28 || v < -0.35;
+        pager.scrollTo({ left: go && v < 0.35 ? w : 0, behavior: 'smooth' }); snapBack();
+      };
+      sc.addEventListener('touchend', end); sc.addEventListener('touchcancel', end);
+    }
     cp.addEventListener('click', e => {   // les boutons de la copie touchent les vrais
       const t = e.target.closest('a,button'); if (!t || !cp.contains(t)) return;
       e.preventDefault(); e.stopPropagation();
