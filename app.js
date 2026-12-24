@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.33';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.34';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -474,6 +474,21 @@ function rollMoney(el, from, to) {
   };
   requestAnimationFrame(step);
 }
+// prévisionnel d'un seul compte, fin du mois k : mêmes règles que le prévisionnel (prévus retirés ou comptés, cumul des mois)
+function accForecast(k, withPv = FC.pv) {
+  const tk = todayK(), debut = S.profile.debut || '2027-01';
+  let from = k;
+  if (fcCumul() && k > tk) from = tk < debut ? (k > debut ? debut : k) : tk;
+  const bal = {}; for (const a of accList()) bal[a.id] = addK(a) && addK(a) > k ? 0 : a.v || 0;
+  for (let m = debut; m <= k; m = nextK(m)) for (const o of monthOps(m, true)) {
+    if (m < from ? (o.pr || o.fut) : (o.pr && !(withPv && pvCounts(o, m)))) continue;
+    if (MOVE(o.p)) { const v = Math.abs(o.v), f = accOf(o), t = accTo(o); if (f in bal) bal[f] -= v; if (t in bal) bal[t] += v; }
+    else { const a = accOf(o); if (a in bal) bal[a] += o.v; }
+  }
+  return bal;
+}
+const fcAccList = k => accList().filter(a => !(addK(a) && addK(a) > k));
+const fcAccId = k => { const l = fcAccList(k), v = localStorage.getItem('budget-fcacc'); return l.some(a => a.id === v) ? v : (l.some(a => a.id === accDefault(false)) ? accDefault(false) : l[0]?.id); };
 function bindPvTog(root, k) {
   $$('[data-pvtog]', root).forEach(b => b.addEventListener('click', e => {
     e.stopPropagation();
@@ -485,6 +500,7 @@ function bindPvTog(root, k) {
       $$(`[data-fc="${x}"]`).forEach(el => rollMoney(el, old[x], nw[x]));
       if (hasP) $$(`[data-fcp="${x}"]`).forEach(el => rollMoney(el, oldP[x], nwP[x]));
     }
+    $$('[data-fcac]').forEach(el => { const id = el.dataset.fcac; rollMoney(el, accForecast(k, !FC.pv)[id], accForecast(k)[id]); });
     $$('.pvlist').forEach(r => r.classList.toggle('off', !FC.pv));
     const swap = (el, txt) => { el.style.opacity = '0'; setTimeout(() => { el.textContent = txt; el.style.opacity = ''; }, 150); };
     $$('[data-pvnote]').forEach(n => swap(n, FC.pv ? 'Pas encore arrivés.' : 'Retirés du calcul.'));
@@ -1514,34 +1530,83 @@ function glassWheel(anchor, items, idx, opts) {
   $('#gw')?.remove();
   const ROW = 44, n = items.length, VIS = Math.min(5, Math.max(3, 2 * n - 1)), H = VIS * ROW;
   const vv = window.visualViewport, vw = window.innerWidth, vh = vv ? vv.height : window.innerHeight, vt = vv ? vv.offsetTop : 0;
-  const word = () => { const k = (GWK && $(`.knob[data-k="${GWK}"] .kv`)) || anchor.querySelector('.kv') || anchor; const r = k.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  // le mot du bouton : la roulette part de lui et revient exactement sur lui (même place, même taille)
+  const wordEl = () => opts.wordEl?.() || (GWK && ($(`.knob[data-k="${GWK}"] .kt:not(.p):not(.n) .kg`) || $(`.knob[data-k="${GWK}"] .kt:not(.p):not(.n)`))) || anchor.querySelector('.kv') || anchor;
+  // la taille réelle à l'écran : la page peut être légèrement réduite (zoom) pour tout faire tenir
+  const zoomOf = el => { if (typeof el.currentCSSZoom === 'number') return el.currentCSSZoom; let z = 1; for (let a = el; a && a.nodeType === 1; a = a.parentElement) { const v = parseFloat(getComputedStyle(a).zoom); if (v > 0) z *= v; } return z; };
+  const LEFT = opts.align === 'left';   // alignée à gauche : les mots partent du bord gauche du bouton
+  const textEl = () => { const w = wordEl(); return w.querySelector?.('.kn') || w.querySelector?.('.fcn') || w; };
+  const screenFS = () => { const t = textEl(); return (parseFloat(getComputedStyle(t).fontSize) || 15.5) * zoomOf(t); };
+  const word = () => { const r = wordEl().getBoundingClientRect(); return [LEFT ? r.left : r.left + r.width / 2, r.top + r.height / 2]; };
   const kr = anchor.getBoundingClientRect();
   let [ax, ay] = word();
-  const W = Math.min(vw - 24, Math.max(kr.width + 40, 236));
+  const W = LEFT ? Math.max(120, vw - ax - 12) : Math.min(vw - 24, Math.max(kr.width + 40, 236));
   const cy = ay - (opts.hold ? 62 : 0);   // au doigt : le choix se lit au-dessus du doigt
   const top = Math.max(vt + 12, Math.min(vt + vh - H - 12, cy - H / 2));
-  const left = Math.max(12, Math.min(vw - W - 12, ax - W / 2));
+  let left = LEFT ? ax : Math.max(12, Math.min(vw - W - 12, ax - W / 2));
   const pre = opts.pre ? `<small>${esc(opts.pre)}</small>` : '';
   const ov = document.createElement('div'); ov.id = 'gw';
-  ov.innerHTML = `<div class="gw" role="listbox">${items.map((x, i) => `<div class="gwi ${x.c || ''}" role="option" data-i="${i}"><span>${x.defer ? '' : pre}${x.dot ? `<i class="adot" style="background:${x.dot}"></i>` : ''}${esc(x.t)}</span></div>`).join('')}</div>`;
+  ov.innerHTML = `<div class="gwbg"></div><div class="gw" role="listbox">${items.map((x, i) => `<div class="gwi ${x.c || ''}" role="option" data-i="${i}"><span>${x.dot ? `<i class="adot" style="background:${x.dot}"></i>` : ''}<b class="gwt">${esc(x.t)}</b></span></div>`).join('')}</div>`;
   document.body.append(ov);
-  const gw = $('.gw', ov), rows = [...gw.children];
+  const gw = $('.gw', ov), rows = [...gw.children], bg = $('.gwbg', ov);
   Object.assign(gw.style, { left: left + 'px', top: top + 'px', width: W + 'px', height: H + 'px' });
+  // les mots de la roulette ont la taille du mot du bouton : repliés, ils sont à l'échelle 1, donc identiques à lui
+  const FS = screenFS(); let K = 18 / FS;
+  gw.style.setProperty('--gwfs', FS + 'px');
+  gw.style.setProperty('--gwfw', getComputedStyle(textEl()).fontWeight);   // même graisse que le mot du bouton
+  const mw = Math.max(0, ...rows.map(r => r.lastChild.getBoundingClientRect().width));
+  if (LEFT) { gw.classList.add('left'); if (mw > 0) K = Math.max(1, Math.min(K, (W - 6) / (mw * 1.1))); }
+  else {   // centrée pile sur le mot du bouton (plus de décalage de côté), sauf si un nom ouvert sortirait de l'écran
+    const room = Math.min(ax, vw - ax) - 8; if (mw > 0) K = Math.max(1, Math.min(K, room * 2 / (mw * 1.1)));   // trop large : un peu moins grand plutôt que décalé
+    const need = mw * K * 1.1 / 2 + 8, cx = Math.max(need, Math.min(vw - need, ax));
+    left = cx - W / 2; gw.style.left = left + 'px';
+  }
+  if (LEFT) {   // la pastille de la roulette a exactement la taille et l'écart de celle du bouton
+    gw.classList.add('left');
+  }
   // nom trop long : un peu plus petit, puis sur deux lignes
-  rows.forEach(r => { const t = r.lastChild; if (t.scrollWidth > r.clientWidth - 24) { r.classList.add('sm'); if (t.scrollWidth > r.clientWidth - 24) r.classList.add('two'); } });
-  let pos = idx, cur = idx, done = false, anim = 0, s = 0, sAnim = 0;
+  if (!LEFT) rows.forEach(r => { const t = r.lastChild; if (t.scrollWidth > r.clientWidth - 24) { r.classList.add('sm'); if (t.scrollWidth > r.clientWidth - 24) r.classList.add('two'); } });
+  // repliée, chaque mot a la taille du mot du bouton : il en sort et y rentre sans changer de taille
+  let fit = [], offs = [];
+  // repliée, le mot visé prend exactement la forme du mot du bouton : même taille, et mêmes lignes si le nom passe sur deux lignes
+  let xf = -1;   // le mot visé est sur plusieurs lignes dans le bouton : fondu enchaîné au lieu d'un échange
+  const measure = k => {
+    const t = textEl(), z = zoomOf(t), ts = getComputedStyle(t), tfs = (parseFloat(ts.fontSize) || 15.5) * z;
+    fit = rows.map(r => tfs / (parseFloat(getComputedStyle(r.querySelector('.gwt') || r.lastChild).fontSize) || 18));
+    offs = rows.map(r => { const t = r.querySelector('.gwt'), d = r.querySelector('.adot'); return t && d ? (t.offsetLeft - d.offsetLeft) / 2 : 0; });
+    rows.forEach(r => { const g = r.querySelector('.gwt'); if (g) { g.style.width = g.style.whiteSpace = g.style.lineHeight = g.style.textAlign = ''; } });
+    const g = rows[k]?.querySelector('.gwt'); if (!g) return;
+    if (LEFT) { const dot = wordEl().querySelector?.('.adot'); if (dot) { gw.style.setProperty('--gwdot', (dot.getBoundingClientRect().width / tfs).toFixed(4) + 'em'); gw.style.setProperty('--gwdm', ((parseFloat(getComputedStyle(dot).marginRight) || 0) * zoomOf(dot) / tfs).toFixed(4) + 'em'); } }   // en em : juste même si le nom est écrit plus petit
+    const lh = parseFloat(ts.lineHeight), fs = parseFloat(ts.fontSize) || 15.5, rect = t.getBoundingClientRect();
+    if (lh > 0) g.style.lineHeight = (lh / fs).toFixed(4) + 'em';   // même hauteur de ligne que le bouton
+    xf = -1;
+    if (lh > 0 && rect.height > lh * z * 1.5 && !opts.wrapCopy) { xf = k; return; }
+    if (lh > 0 && rect.height > lh * z * 1.5) {   // sur deux lignes dans le bouton : pareil dans la roulette
+      const gfs = parseFloat(getComputedStyle(g).fontSize) || FS;
+      Object.assign(g.style, { whiteSpace: 'normal', textAlign: ts.textAlign === 'left' ? 'left' : 'center', width: (rect.width / (tfs / gfs) + 0.5).toFixed(2) + 'px' });
+    }
+  };
+  measure(idx);
+  let pos = idx, cur = idx, done = false, anim = 0, s = 0, sAnim = 0, fold = null;
   const lim = p => p < 0 ? p * 0.3 : p > n - 1 ? (n - 1) + (p - (n - 1)) * 0.3 : p;
   // s = 0 : la roulette est repliée sur le mot du bouton ; s = 1 : ouverte. Seuls les mots bougent, aucun fond.
+  // l'état d'un mot pour une ouverture sv (0 à 1) et une position pv de la roulette
+  const rowAt = (i, sv, pv) => {
+    const d = i - pv, ad = Math.abs(d);
+    if (ad > (VIS + 1) / 2) return { o: 0, tf: null };
+    const c0 = ay - top, x0 = LEFT ? 0 : ax - (left + W / 2), c = c0 + (H / 2 - c0) * sv, dx = x0 * (1 - sv);
+    const o = Math.max(0, 1 - ad * 0.34) * (ad < 0.5 ? 1 : Math.max(0, Math.min(1, (sv - 0.45) / 0.55)));
+    const sc = (fit[i] || 1) * (1 - sv) + K * (1 + 0.1 * Math.max(0, 1 - ad) - Math.min(ad, 3) * 0.05) * sv;
+    const ox = !LEFT && offs[i] ? offs[i] * ((fit[i] || 1) - sc) : 0;
+    return { o, tf: `translate(${(dx + ox).toFixed(2)}px,${(c + d * ROW * sv - ROW / 2).toFixed(2)}px) scale(${sc.toFixed(4)})` };
+  };
+  const bgAt = sv => Math.min(1, sv * 1.15);
   const paint = () => {
-    const c0 = ay - top, x0 = ax - (left + W / 2), c = c0 + (H / 2 - c0) * s, dx = x0 * (1 - s);
+    bg.style.opacity = bgAt(s).toFixed(3);
     for (let i = 0; i < n; i++) {
-      const d = i - pos, ad = Math.abs(d), r = rows[i];
-      if (ad > (VIS + 1) / 2) { r.style.opacity = 0; r.style.visibility = 'hidden'; continue; }
-      r.style.visibility = '';
-      const op = Math.max(0, 1 - ad * 0.34) * (ad < 0.5 ? 1 : s);
-      const sc = 1 + 0.1 * Math.max(0, 1 - ad) * s - Math.min(ad, 3) * 0.05 * s;
-      r.style.opacity = op.toFixed(3);
-      r.style.transform = `translate(${dx.toFixed(1)}px,${(c + d * ROW * s - ROW / 2).toFixed(1)}px) scale(${sc.toFixed(3)})`;
+      const r = rows[i], st = rowAt(i, s, pos);
+      if (!st.tf) { r.style.opacity = 0; r.style.visibility = 'hidden'; continue; }
+      r.style.visibility = ''; r.style.opacity = st.o.toFixed(3); r.style.transform = st.tf;
     }
     const k = Math.max(0, Math.min(n - 1, Math.round(pos)));
     if (k !== cur) { cur = k; navigator.vibrate?.(4); rows.forEach((r, i) => r.classList.toggle('on', i === k)); }
@@ -1549,41 +1614,89 @@ function glassWheel(anchor, items, idx, opts) {
   rows[idx]?.classList.add('on');
   const spread = (to, ms, then) => {
     cancelAnimationFrame(sAnim); const from = s, t0 = performance.now();
-    const f = t => { const k = Math.min(1, (t - t0) / ms), e = to > from ? 1 - Math.pow(1 - k, 4) : k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; s = from + (to - from) * e; paint(); if (k < 1) sAnim = requestAnimationFrame(f); else then && then(); };
+    const f = t => { const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 4); s = from + (to - from) * e; paint(); if (k < 1) sAnim = requestAnimationFrame(f); else then && then(); };
     sAnim = requestAnimationFrame(f);
   };
+  // ouverture et repli : calculés d'avance image par image, puis joués par le moteur d'animation du navigateur.
+  // Ils restent fluides même si la page a du travail au même moment (redessiner un bouton, etc.).
+  const ease = k => 1 - Math.pow(1 - k, 4);
+  const settle = k => { const f = x => 1 - (1 + 6 * x) * Math.exp(-6 * x); return f(k) / f(1); };
+  const foldTo = (to, ms, pT, then, ez = ease) => {
+    stopFold();
+    const from = s, pF = pos, N = 24, t0 = performance.now();
+    const kf = rows.map(() => []), bk = [];
+    for (let j = 0; j <= N; j++) {
+      const k = j / N, e = ez(k), sv = from + (to - from) * e, pv = pT == null ? pF : pF + (pT - pF) * e;
+      rows.forEach((r, i) => { const st = rowAt(i, sv, pv); let o = st.o; if (i === xf) o *= to === 0 ? (k < 0.62 ? 1 : Math.max(0, 1 - (k - 0.62) / 0.3)) : Math.min(1, k / 0.3);
+        kf[i].push({ offset: k, opacity: o, transform: st.tf || 'translate(0,-999px)' }); });
+      bk.push({ offset: k, opacity: bgAt(sv) });
+    }
+    rows.forEach((r, i) => { if (kf[i].some(f => f.opacity > 0)) r.style.visibility = ''; });
+    const anims = rows.map((r, i) => r.animate(kf[i], { duration: ms, easing: 'linear', fill: 'forwards' }));
+    anims.push(bg.animate(bk, { duration: ms, easing: 'linear', fill: 'forwards' }));
+    const me = fold = { anims, t0, ms, from, to, pF, pT, ez };
+    if (xf >= 0) {   // le mot du bouton (sur deux lignes) s'efface au départ / revient à l'arrivée, en même temps
+      const src = $$('.gwsrc'); src.forEach(e => e.classList.add('gwxf'));
+      if (to === 1) { src.forEach(e => e.classList.add('gwxo')); requestAnimationFrame(() => requestAnimationFrame(() => src.forEach(e => e.classList.remove('gwxo')))); }
+      else setTimeout(() => { if (fold === me) $$('.gwsrc').forEach(e => e.classList.add('gwx')); }, ms * 0.62);
+    }
+    anims[anims.length - 1].finished.then(() => {
+      if (fold !== me) return;
+      fold = null; s = to; if (pT != null) pos = pT;
+      if (then) return then();
+      paint(); anims.forEach(a => a.cancel());   // la dernière image devient l'état normal, sans rien changer à l'écran
+    }).catch(() => { /* annulée */ });
+  };
+  // un geste pendant l'ouverture : on reprend la main exactement où en est l'animation, puis on finit en douceur
+  const stopFold = () => {
+    if (!fold) return; const f = fold; fold = null;
+    const e = f.ez(Math.min(1, (performance.now() - f.t0) / f.ms));
+    s = f.from + (f.to - f.from) * e; if (f.pT != null) pos = f.pF + (f.pT - f.pF) * e;
+    paint(); f.anims.forEach(a => a.cancel());
+  };
+  const takeOver = () => { if (!fold) return; const opening = fold.to === 1; stopFold(); if (opening && s < 1) spread(1, Math.max(140, 380 * (1 - s))); };
   paint();
   document.body.classList.add('gwon');
-  spread(1, 380);
+  foldTo(1, 380);
   const glide = (to, ms, then) => {
-    cancelAnimationFrame(anim); const from = pos, t0 = performance.now();
-    const f = now2 => { const k = Math.min(1, (now2 - t0) / ms), e = 1 - Math.pow(1 - k, 3); pos = from + (to - from) * e; paint(); if (k < 1) anim = requestAnimationFrame(f); else then && then(); };
+    takeOver(); cancelAnimationFrame(anim); const from = pos, t0 = performance.now();
+    const f = now2 => { const k = Math.min(1, (now2 - t0) / ms), e = 1 - Math.pow(1 - k, 3); pos = from + (to - from) * e; paint(); if (k < 1) anim = requestAnimationFrame(f); else { anim = 0; then && then(); } };
     anim = requestAnimationFrame(f);
   };
   const close = pick => {
-    if (done) return; done = true; cancelAnimationFrame(anim);
+    if (done) return; done = true; cancelAnimationFrame(anim); cancelAnimationFrame(sAnim); stopFold();
+    const wasGliding = !!anim;
     if (pick != null && pick !== idx) opts.onPick(pick);
-    pos = Math.max(0, Math.min(n - 1, Math.round(pos))); cur = -1; paint();
-    [ax, ay] = word();   // le mot a pu changer de largeur : la roulette se replie exactement sur lui
+    let pT = Math.max(0, Math.min(n - 1, pick != null ? pick : wasGliding ? tgt : Math.round(pos)));
+    if (pick == null) { if (items[pT].defer) pT = calm(pT); if (pT !== live) { live = pT; idx = pT; opts.onPick(pT); } }   // ce qui rentre dans la bulle est ce qui est enregistré
+    opts.redraw?.();   // le travail de la page d'abord (redessiner le bouton), avant que quoi que ce soit ne bouge
+    measure(pT); [ax, ay] = word();   // le mot a pu changer : la roulette se replie exactement sur lui, à sa taille
     document.body.classList.remove('gwon');
+    $$('.gwsrc').forEach(k => k.classList.add('gwback'));   // la bulle revient pendant que le mot rentre
     ov.dataset.closing = '1';
     ov.style.pointerEvents = 'none';   // pendant qu'elle se replie, le doigt atteint déjà les boutons
-    const fin = () => { cancelAnimationFrame(sAnim); if (!ov.isConnected) return; GWK = null; $$('.knob.gwsrc').forEach(k => k.classList.remove('gwsrc')); ov.remove(); opts.onClose?.(); };
+    // arrivée : le mot de la roulette est pile sur celui du bouton, on échange les deux dans la même image
+    const fin = () => {
+      cancelAnimationFrame(sAnim); if (fold) { fold.anims.forEach(a => a.cancel()); fold = null; } if (!ov.isConnected) return; GWK = null;
+      const src = $$('.gwsrc'); src.forEach(k => { k.classList.add('gwland'); k.classList.remove('gwsrc', 'gwback', 'gwx', 'gwxf', 'gwxo'); });
+      ov.remove(); void document.body.offsetHeight;
+      requestAnimationFrame(() => src.forEach(k => k.classList.remove('gwland')));
+      opts.onClose?.();
+    };
     ov.__finish = fin;
-    spread(0, 300, () => requestAnimationFrame(fin));
+    foldTo(0, 460, pT, fin, settle);
   };
   const opened = performance.now();
   // au doigt (rester appuyé) : on glisse sans lever le doigt, on relâche = choisi
   const DRAG = 30;
   let onK = idx, onT = performance.now();
   const api = {
-    move(y) { if (done) return; cancelAnimationFrame(anim); pos = lim(idx - (y - opts.y0) / DRAG); paint(); const r = Math.round(pos); if (r !== onK) { onK = r; onT = performance.now(); } },
+    move(y) { if (done) return; takeOver(); cancelAnimationFrame(anim); pos = lim(idx - (y - opts.y0) / DRAG); paint(); const r = Math.round(pos); if (r !== onK) { onK = r; onT = performance.now(); } },
     release() {
       let k = Math.max(0, Math.min(n - 1, Math.round(pos)));
       if (items[k].defer && performance.now() - onT < 450) k = calm(k);   // relâché en passant : « Autre date » seulement si on s'y est arrêté
       ov.dataset.closing = '1'; ov.style.pointerEvents = 'none';
-      ov.__finish = () => { cancelAnimationFrame(anim); close(k); ov.__finish(); };
-      glide(k, 170, () => setTimeout(() => close(k), 60));
+      close(k);
     }
   };
   // ouverte par un simple toucher : défiler (les mots suivent le doigt), toucher un choix, toucher à côté = fermer
@@ -1595,7 +1708,7 @@ function glassWheel(anchor, items, idx, opts) {
     if (opts.hold && !done && performance.now() - opened < 400) return;
     e.preventDefault();
     if (!gw.contains(e.target)) { d = { out: true }; return; }
-    cancelAnimationFrame(anim); d = { y0: e.clientY, p0: pos, moved: false, s: [[performance.now(), e.clientY]] };
+    takeOver(); cancelAnimationFrame(anim); d = { y0: e.clientY, p0: pos, moved: false, s: [[performance.now(), e.clientY]] };
     try { ov.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
   });
   ov.addEventListener('pointermove', e => {
@@ -1605,8 +1718,8 @@ function glassWheel(anchor, items, idx, opts) {
   });
   ov.addEventListener('pointerup', e => {
     const D = d; d = null; if (!D) return;
-    if (D.out) { if (performance.now() - opened > 350) close(null); return; }
-    if (!D.moved) { const k = s < 0.9 ? Math.round(pos) : Math.round(pos + (e.clientY - (top + H / 2)) / ROW); if (k < 0 || k > n - 1) return; if (k === Math.round(pos)) return close(items[k].defer ? k : null); return items[k].defer ? glide(k, 220, () => close(k)) : pick(k); }
+    if (D.out) { if (performance.now() - opened > 350) { cancelAnimationFrame(anim); close(null); } return; }
+    if (!D.moved) { const k = s < 0.9 ? Math.round(pos) : Math.round(pos + (e.clientY - (top + H / 2)) / ROW); if (k < 0 || k > n - 1) return; if (k === Math.round(pos)) { cancelAnimationFrame(anim); return close(items[k].defer ? k : null); } return items[k].defer ? glide(k, 220, () => close(k)) : pick(k); }
     const [t0, y0] = D.s[0], v = (D.s[D.s.length - 1][1] - y0) / Math.max(1, performance.now() - t0);
     pick(Math.round(lim(pos - v * 140 / ROW)), true);
   });
@@ -1617,7 +1730,7 @@ function glassWheel(anchor, items, idx, opts) {
     const onKey = e => {
       if (done) return document.removeEventListener('keydown', onKey, true);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); pick(tgt + (e.key === 'ArrowDown' ? 1 : -1)); }
-      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const k = tgt; cancelAnimationFrame(anim); pos = k; close(items[k]?.defer ? k : null); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); const k = tgt; cancelAnimationFrame(anim); close(items[k]?.defer ? k : k === live ? null : k); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(null); }
     };
     document.addEventListener('keydown', onKey, true);
@@ -1679,8 +1792,10 @@ function viewHome(app) {
     const other = { v: 'other', t: 'Autre date…', c: 'none', defer: true };
     L.push({ k: 'date', l: 'Date', items: [other].concat(near.map(v => ({ v, t: dayLabel(v) })), [other]), get: () => st.day, set: v => { if (v === 'other') setTimeout(otherDate, 260); else st.day = v; } });
     if (MOVE(st.kind) && ON) {
-      L.push({ k: 'from', l: 'De', pre: 'De', items: ACCS(), get: () => st.from, set: v => { st.from = v; } });
-      L.push({ k: 'to', l: 'Vers', pre: 'Vers', items: ACCS(), get: () => st.to, set: v => { st.to = v; } });
+      // même compte des deux côtés : les deux s'échangent ; le type suit les comptes (c'est lui qui est enregistré)
+      const syncKind = () => { if (st.from && st.to && st.from !== st.to) st.kind = moveKind(st.from, st.to); };
+      L.push({ k: 'from', l: 'De', pre: 'De', items: ACCS(), get: () => st.from, set: v => { if (v === st.to && st.from) st.to = st.from; st.from = v; syncKind(); } });
+      L.push({ k: 'to', l: 'Vers', pre: 'Vers', items: ACCS(), get: () => st.to, set: v => { if (v === st.from && st.to) st.from = st.to; st.to = v; syncKind(); } });
     } else L.push({ k: 'acc', l: 'Compte', items: ACCS(), get: () => st.acc, set: v => { st.acc = v; localStorage.setItem('budget-acc', v); } });
     return L;
   }
@@ -1693,7 +1808,7 @@ function viewHome(app) {
       return `<div class="knob" data-k="${K.k}" role="button" tabindex="0" aria-label="${esc(K.l)} : ${esc(K.items[i].t)}. Touche ou reste appuyé pour choisir.">
         <span class="kv"><span class="ktrack">${ktHtml(K.items[i - 1], 'p', K.pre)}${ktHtml(K.items[i], '', K.pre)}${ktHtml(K.items[i + 1], 'n', K.pre)}</span></span>${ICON.updown}</div>`;
     }).join('');
-    $$('#knobs .knob').forEach((el, j) => { const i = KN[j].items.findIndex(x => x.v === KN[j].get()); el.classList.toggle('first', i <= 0); el.classList.toggle('last', i >= KN[j].items.length - 1); el.classList.toggle('gwsrc', !!GWK && GWK === KN[j].k && !!$('#gw')); });
+    $$('#knobs .knob').forEach((el, j) => { const i = KN[j].items.findIndex(x => x.v === KN[j].get()); el.classList.toggle('first', i <= 0); el.classList.toggle('last', i >= KN[j].items.length - 1); const on = !!GWK && GWK === KN[j].k && !!$('#gw'); el.classList.toggle('gwsrc', on); el.classList.toggle('gwback', on && !!$('#gw')?.dataset.closing); });
     fitKt();
     refresh();
   }
@@ -1729,7 +1844,7 @@ function viewHome(app) {
       const K = KN[j], el = box.children[j];
       const i0 = Math.max(0, K.items.findIndex(x => x.v === K.get()));
       GWK = K.k; el.classList.add('gwsrc');
-      return glassWheel(el, K.items, i0, { hold, y0, pre: K.pre, onClose: refresh, onPick: i => { if (KN[j] === K || KN[j]?.k === K.k) { KN[j].set(K.items[i].v); drawKnobs(); } } });
+      return glassWheel(el, K.items, i0, { hold, y0, pre: K.pre, onClose: refresh, redraw: drawKnobs, onPick: i => { if (KN[j] === K || KN[j]?.k === K.k) KN[j].set(K.items[i].v); } });
     };
     box.addEventListener('contextmenu', e => { if (e.target.closest('.knob')) e.preventDefault(); });
     box.addEventListener('pointerdown', e => {
@@ -1875,7 +1990,45 @@ function drawUpPage() {
   requestAnimationFrame(() => el.__fade?.());
 }
 
+/* le nom du compte dans « Prévisionnel » : toucher ou rester appuyé = la même roulette que l'accueil */
+function bindFcAcc(btn, k) {
+  if (!btn) return;
+  const items = () => fcAccList(k).map(a => ({ v: a.id, t: a.n, dot: accColor(a.id) }));
+  const setTo = id => {
+    const cell = $('[data-fcac]'), old = cell ? accForecast(k)[cell.dataset.fcac] : 0, a = accList().find(x => x.id === id); if (!a) return;
+    localStorage.setItem('budget-fcacc', id);
+    btn.querySelector('.adot').style.background = accColor(id); btn.querySelector('.fcn').textContent = a.n;
+    btn.setAttribute('aria-label', `Prévisionnel du compte ${a.n}. Touche ou reste appuyé pour choisir un autre compte.`);
+    if (cell) { const v = accForecast(k)[id]; cell.dataset.fcac = id; cell.className = cls(v); rollMoney(cell, old, v); }
+  };
+  const open = (hold, y0) => {
+    const L = items(), i0 = Math.max(0, L.findIndex(x => x.v === fcAccId(k)));
+    btn.classList.add('gwsrc');
+    return glassWheel(btn, L, i0, { hold, y0, align: 'left', wrapCopy: true, wordEl: () => btn, onPick: i => setTo(L[i].v) });
+  };
+  let g = null;
+  btn.addEventListener('contextmenu', e => e.preventDefault());
+  btn.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button) return;
+    const old = $('#gw'); if (old && !old.dataset.closing) return; if (old) old.__finish?.();
+    e.preventDefault(); try { btn.setPointerCapture(e.pointerId); } catch (x) { /* rien */ }
+    btn.classList.add('press');
+    g = { y0: e.clientY, wheel: null, t: null, mouse: e.pointerType === 'mouse' };
+    if (!g.mouse) g.t = setTimeout(() => { if (g && !g.wheel) { g.wheel = open(true, g.y0); navigator.vibrate?.(8); } }, 250);
+  });
+  btn.addEventListener('pointermove', e => {
+    if (!g) return;
+    if (g.wheel) { g.wheel.move(e.clientY); return; }
+    if (!g.mouse && Math.abs(e.clientY - g.y0) > 8) { clearTimeout(g.t); g.wheel = open(true, g.y0); g.wheel.move(e.clientY); }
+  });
+  const end = e => { if (!g) return; const G = g; g = null; clearTimeout(G.t); btn.classList.remove('press'); if (G.wheel) return G.wheel.release(); if (e.type !== 'pointercancel') open(false); };
+  btn.addEventListener('pointerup', end); btn.addEventListener('pointercancel', end);
+  btn.addEventListener('keydown', e => { if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); open(false); } });
+  btn.addEventListener('click', e => e.preventDefault());
+}
+
 /* ---------- accueil, page 2 : le mois jour par jour, les repères ---------- */
+const barStyle = () => 'b-bloc';   // choisi par Joyna le 24/12
 function drawInfoPage() {
   const el = $('#infoPage'); if (!el) return;
   const d = now(), td = d.getDate(), tk = todayK(), [y, m] = kParts(tk);
@@ -1922,7 +2075,7 @@ function drawInfoPage() {
   const html = `<div class="card chartcard">
       <div class="ctitle">${esc(MOIS[m - 1])}, jour par jour</div>
       <div class="three"><div><span class="cap">Dépensé</span><b class="neg">${esc(eur0(t.all.dep))}</b></div><div><span class="cap">Gagné</span><b class="pos">${esc(eur0(t.all.gain))}</b></div><div><span class="cap">Cagnotte</span><b>${esc(eur0(cag))}</b></div></div>
-      <div class="chart" id="chart">${days.map((x, i) => `<button type="button" class="cd ${i + 1 > td ? 'f' : ''}" data-d="${i + 1}" aria-label="Le ${i + 1}" style="--i:${i}"><span class="up">${x.gain ? `<i style="height:${bh(x.gain)}%"></i>` : ''}</span><span class="dn">${x.dep ? `<i style="height:${bh(x.dep)}%"></i>` : ''}</span>${!x.gain && !x.dep ? '<em></em>' : ''}</button>`).join('')}</div>
+      <div class="chart ${barStyle()}" id="chart">${days.map((x, i) => `<button type="button" class="cd ${i + 1 > td ? 'f' : ''}" data-d="${i + 1}" aria-label="Le ${i + 1}" style="--i:${i}"><span class="up">${x.gain ? `<i style="height:${bh(x.gain)}%"></i>` : ''}</span><span class="dn">${x.dep ? `<i style="height:${bh(x.dep)}%"></i>` : ''}</span>${!x.gain && !x.dep ? '<em></em>' : ''}</button>`).join('')}</div>
       <div class="axis"><span>1</span><span>8</span><span>15</span><span>22</span><span>${nd}</span></div>
       <div class="tip" id="tip">Touche un jour pour voir ses montants</div>
     </div>
@@ -2362,6 +2515,8 @@ function viewTable(app, arg) {
         ${pvOn.length ? `<tr class="pvrow pvlist ${FC.pv ? '' : 'off'}"><th>Prévus (${pvOn.length})<div class="note" data-pvnote>${FC.pv ? 'Pas encore arrivés.' : 'Retirés du calcul.'}</div></th>${cell(tPv.esp.diff)}${cell(tPv.cb.diff)}${cell(tPv.all.diff)}</tr>` : ''}
         ${nFut ? `<tr class="pvrow fut"><th>${futAll ? 'Récurrents à venir' : 'À venir'} (${nFut})<div class="note">Comptés le jour où ils passent.</div></th>${cell(tFut.esp.diff)}${cell(tFut.cb.diff)}${cell(tFut.all.diff)}</tr>` : ''}
         <tr class="pvrow final"><th>Solde prévisionnel${fc.nPv ? `<div class="pvl">${pvTogHtml()}</div>` : `<div class="note">Quand ${fc.recOnly ? 'les récurrents à venir passent' : 'les opérations à venir passent'}.</div>`}</th>${fcCell('esp', finP.esp)}${fcCell('cb', finP.cb)}${fcCell('all', finP.esp + finP.cb)}</tr>
+        ${(() => { const id = fcAccId(k), a = id && S.profile.comptes?.[id] || accList().find(x => x.id === id); if (!a || fcAccList(k).length < 2) return ''; const v = accForecast(k)[id];
+          return `<tr class="fcacc"><th colspan="3"><button type="button" class="fcab" data-fcab aria-label="Prévisionnel du compte ${esc(a.n)}. Touche ou reste appuyé pour choisir un autre compte.">${accDot(id)}<span class="fcn">${esc(a.n)}</span></button><div class="note">Sur ce compte, fin ${esc(MOIS[m - 1].toLowerCase())}.</div></th><td class="${cls(v)}" data-fcac="${esc(id)}">${esc(money(v))}</td></tr>`; })()}
       </tbody></table></div>`;
       })() : ''}
       <div class="secth">Détails</div><div class="card tcard"><table class="sum details">
@@ -2376,6 +2531,7 @@ function viewTable(app, arg) {
       <p class="hint">Les retraits et dépôts déplacent de l'argent entre le compte et les espèces : ils changent les colonnes Espèces et Compte, jamais le total.</p>`;
     $$('#msum [data-acc]').forEach(b => b.addEventListener('click', () => accSheet(b.dataset.acc, k)));
     bindPvTog($('#msum'), k);
+    bindFcAcc($('#msum [data-fcab]'), k);
     const bindSolde = (id, field) => {
       const el = $('#' + id); if (!el) return;
       el.addEventListener('change', () => {
