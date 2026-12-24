@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.32';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.33';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -1036,7 +1036,7 @@ const kbReserve = () => {
   if (window.__kbTest) return window.__kbTest;
   if (FINE()) return 0;
   const seen = Number(localStorage.getItem('budget-kbh')) || 0;
-  return seen > 200 ? seen : Math.max(340, Math.round((window.screen?.height || window.innerHeight) * 0.39));
+  return seen > 200 ? seen : Math.round(395 + Math.max(0, (window.screen?.height || window.innerHeight) - 844) * 0.11);   // 405 sur un écran de 932, 395 sur 844
 };
 // la hauteur réelle du clavier, quand l'iPhone la donne : on la retient (et on replace une seule fois si elle diffère)
 window.visualViewport?.addEventListener('resize', () => {
@@ -1046,36 +1046,32 @@ window.visualViewport?.addEventListener('resize', () => {
   const seen = Number(localStorage.getItem('budget-kbh')) || 0;
   if (k > seen + 6 || !seen) {
     const cur = kbReserve(); localStorage.setItem('budget-kbh', String(k));
-    // plus grand que prévu : on replace tout de suite (Ajouter ne doit jamais être caché) ; sinon on attend le prochain repos, pour que rien ne bouge
-    if (k > cur + 6 || $('#stage')?.classList.contains('rest')) layoutHome();
+    // plus grand que prévu : on replace tout de suite (Ajouter ne doit jamais être caché) ; plus petit : la place prévue suffit, rien ne bouge
+    if (k > cur + 6) layoutHome();
   }
 });
 function layoutHome() {
   const p1 = $('.home.p1'), stage = $('#stage'); if (!p1 || !stage) return;
-  const hero = $('.hero', stage);
-  if (isDesk()) { stage.style.height = ''; stage.style.zoom = ''; stage.style.removeProperty('--rest'); return; }
+  if (isDesk()) { stage.style.height = ''; stage.style.zoom = ''; return; }
   const pg = p1.parentElement, top = pg.getBoundingClientRect().top, pgH = pg.clientHeight;
   if (!pgH) return;
-  // zone de la scène : du haut de la page jusqu'au-dessus du clavier (avec marge), jamais plus bas que la page
   // hauteur de l'écran sans clavier (si l'iPhone raccourcit la fenêtre pendant la saisie, on garde la hauteur d'avant)
   const typing = document.activeElement?.matches?.('input, textarea');
   const vh = typing && window.__baseH ? window.__baseH : (window.__baseH = window.innerHeight);
-  const kb = kbReserve(), H = Math.max(240, Math.min(pgH, vh - kb - 8 - top));
-  // le même espace partout : en haut, entre le motif et Prévu/Épingler, entre les lignes de choix, avant Ajouter, et en bas
-  stage.style.zoom = 1; stage.style.height = H + 'px'; stage.style.setProperty('--g', '0px');
-  const need = [...stage.children].reduce((t, c) => t + c.offsetHeight, 0), SLOTS = 5;
-  let g = (H - need) / SLOTS, z = 1;
-  if (g < 4) { g = 4; z = Math.max(0.8, H / (need + g * SLOTS)); }
-  g = Math.min(g, 34);
-  stage.style.setProperty('--g', g.toFixed(1) + 'px'); stage.dataset.kb = String(kb);
+  const kb = kbReserve(), H = Math.max(240, Math.min(pgH, vh - kb - 10 - top));
+  stage.style.zoom = 1; stage.style.height = H + 'px'; stage.classList.remove('tight');
+  for (const v of ['--gt', '--ga', '--gm', '--gb']) stage.style.setProperty(v, '0px');
+  const need = () => [...stage.children].reduce((t, c) => t + c.offsetHeight, 0);
+  let n = need();
+  if (H - n < 70) { stage.classList.add('tight'); n = need(); }   // peu de place : montant un peu plus petit
+  // les espaces : en haut, montant → motif (petit), motif → choix (le plus grand), choix → Ajouter ; le reste en bas, au-dessus du clavier
+  const W = { gt: 1.0, ga: 0.45, gm: 1.15, gb: 0.85, z: 0.55 }, C = { gt: [10, 120], ga: [8, 30], gm: [16, 110], gb: [14, 70] };
+  const free = Math.max(0, H - n), sw = Object.values(W).reduce((x, y) => x + y, 0);
+  let used = 0, z = 1;
+  for (const [k, [lo, hi]] of Object.entries(C)) { const g = Math.min(hi, Math.max(lo, free * W[k] / sw)); stage.style.setProperty('--' + k, g.toFixed(1) + 'px'); used += g; }
+  if (n + used > H) z = Math.max(0.82, H / (n + used));
+  stage.dataset.kb = String(kb);
   stage.style.zoom = z.toFixed(3); stage.style.height = Math.floor(H / z) + 'px';
-  // au repos : montant et motif au milieu de la scène (la scène garde sa place, seul le montant glisse)
-  const wasRest = stage.classList.contains('rest');
-  hero.style.transition = 'none'; stage.classList.remove('rest');
-  const hr = hero.getBoundingClientRect(), hc = hr.top + hr.height / 2 - top;
-  if (wasRest) stage.classList.add('rest');
-  void hero.offsetHeight; hero.style.transition = '';
-  stage.style.setProperty('--rest', ((H / 2 - hc) / z).toFixed(1) + 'px');   // au milieu de la zone au-dessus du clavier : sur la couleur, bien lisible
 }
 function fitPages() {
   if (isDesk()) { $$('#pager > .pg > *').forEach(m => { m.style.zoom = 1; m.style.minHeight = ''; m.classList.remove('tight'); }); return; }
@@ -1579,10 +1575,12 @@ function glassWheel(anchor, items, idx, opts) {
   const opened = performance.now();
   // au doigt (rester appuyé) : on glisse sans lever le doigt, on relâche = choisi
   const DRAG = 30;
+  let onK = idx, onT = performance.now();
   const api = {
-    move(y) { if (done) return; cancelAnimationFrame(anim); pos = lim(idx - (y - opts.y0) / DRAG); paint(); },
+    move(y) { if (done) return; cancelAnimationFrame(anim); pos = lim(idx - (y - opts.y0) / DRAG); paint(); const r = Math.round(pos); if (r !== onK) { onK = r; onT = performance.now(); } },
     release() {
-      const k = Math.max(0, Math.min(n - 1, Math.round(pos)));
+      let k = Math.max(0, Math.min(n - 1, Math.round(pos)));
+      if (items[k].defer && performance.now() - onT < 450) k = calm(k);   // relâché en passant : « Autre date » seulement si on s'y est arrêté
       ov.dataset.closing = '1'; ov.style.pointerEvents = 'none';
       ov.__finish = () => { cancelAnimationFrame(anim); close(k); ov.__finish(); };
       glide(k, 170, () => setTimeout(() => close(k), 60));
@@ -1591,7 +1589,8 @@ function glassWheel(anchor, items, idx, opts) {
   // ouverte par un simple toucher : défiler (les mots suivent le doigt), toucher un choix, toucher à côté = fermer
   let d = null, live = idx;
   let tgt = idx;   // le choix visé (plusieurs flèches ou crans de molette à la suite)
-  const pick = k => { k = Math.max(0, Math.min(n - 1, k)); tgt = k; glide(k, 220, () => { if (k !== live && !items[k].defer) { live = k; opts.onPick(k); idx = k; } }); };   // « Autre date » : seulement quand on le choisit vraiment
+  const calm = k => !items[k]?.defer ? k : (k + 1 < n && !items[k + 1].defer ? k + 1 : k - 1);   // le choix voisin, si on arrive sur « Autre date » sans le vouloir
+  const pick = (k, fling) => { k = Math.max(0, Math.min(n - 1, k)); if (fling) k = calm(k); tgt = k; glide(k, 220, () => { if (k !== live && !items[k].defer) { live = k; opts.onPick(k); idx = k; } }); };   // « Autre date » : seulement quand on le choisit vraiment
   ov.addEventListener('pointerdown', e => {
     if (opts.hold && !done && performance.now() - opened < 400) return;
     e.preventDefault();
@@ -1609,7 +1608,7 @@ function glassWheel(anchor, items, idx, opts) {
     if (D.out) { if (performance.now() - opened > 350) close(null); return; }
     if (!D.moved) { const k = s < 0.9 ? Math.round(pos) : Math.round(pos + (e.clientY - (top + H / 2)) / ROW); if (k < 0 || k > n - 1) return; if (k === Math.round(pos)) return close(items[k].defer ? k : null); return items[k].defer ? glide(k, 220, () => close(k)) : pick(k); }
     const [t0, y0] = D.s[0], v = (D.s[D.s.length - 1][1] - y0) / Math.max(1, performance.now() - t0);
-    pick(Math.round(lim(pos - v * 140 / ROW)));
+    pick(Math.round(lim(pos - v * 140 / ROW)), true);
   });
   ov.addEventListener('wheel', e => { e.preventDefault(); if (opts.hold) return; d = null; pick(tgt + (e.deltaY > 0 ? 1 : -1)); }, { passive: false });
   ov.addEventListener('contextmenu', e => e.preventDefault());
@@ -1636,17 +1635,15 @@ function viewHome(app) {
       <div class="acts"><a href="#/notifications" aria-label="Notifications" class="icb bell">${ICON.bell}<span class="bellb" hidden></span></a><a href="#/recherche" aria-label="Rechercher" class="icb">${ICON.search}</a><a href="#/reglages" aria-label="Réglages" class="icb big">${ICON.gear}</a></div></header>
     ${banner()}
     <div class="pager" id="pager"><div class="pg"><main class="home p0" id="upPage"></main></div><div class="pg">
-    <main class="home p1 h2"><div class="stage rest" id="stage">
+    <main class="home p1 h2"><div class="stage" id="stage">
       <form class="hero" id="barForm" autocomplete="off">
         <input id="montant" class="amt-in" type="text" inputmode="decimal" placeholder="0,00 €" enterkeyhint="next" aria-label="Montant">
         <input id="motif" class="motif-in" type="text" placeholder="Motif (courses, loyer…)" enterkeyhint="done" aria-label="Motif">
         <button type="submit" hidden></button>
       </form>
-      <div class="e3 rest" id="entry">
-        <div class="flags3"><label class="f3 pv" aria-label="Prévu : pas encore arrivé, ne compte pas tant que tu ne l'as pas confirmé"><input type="checkbox" id="hPr">${ICON.clock}<span>Prévu</span></label>
-          <label class="f3 st" aria-label="Épingler dans « À venir »"><input type="checkbox" id="hStar">${ICON.star}<span>Épingler</span></label></div>
+      <div class="e3" id="entry">
         <div class="knobs plain" id="knobs"></div>
-        <button type="button" class="ok vpill off" id="btnOk" disabled>Ajouter</button>
+        <div class="okrow"><label class="f3 pv" aria-label="Prévu : pas encore arrivé, ne compte pas tant que tu ne l'as pas confirmé"><input type="checkbox" id="hPr">${ICON.clock}<span>Prévu</span></label><button type="button" class="ok vpill off" id="btnOk" disabled>Ajouter</button><label class="f3 st" aria-label="Épingler dans « À venir »"><input type="checkbox" id="hStar">${ICON.star}<span>Épingler</span></label></div>
       </div>
     </div></main></div>
     <div class="pg"><main class="home p2" id="infoPage"></main></div>
@@ -1663,7 +1660,7 @@ function viewHome(app) {
   const noon = off => { const x = now(); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() + off); return x; };
   const DAYS = []; for (let i = -400; i <= 400; i++) DAYS.push(i);
   const dayLabel = off => {
-    if (off === 0) return "Aujourd'hui"; if (off === -1) return 'Hier'; if (off === -2) return 'Avant-hier'; if (off === 1) return 'Demain';
+    if (off === 0) return "Aujourd'hui"; if (off === -1) return 'Hier'; if (off === -2) return 'Avant-hier'; if (off === 1) return 'Demain'; if (off === 2) return 'Après-demain';
     const x = noon(off); return `${JOURS_C[x.getDay()]} ${x.getDate()} ${MOIS_C[x.getMonth()]}${x.getFullYear() !== now().getFullYear() ? ' ' + x.getFullYear() : ''}`;
   };
   function presetMove(kind) {
@@ -1676,9 +1673,11 @@ function viewHome(app) {
   function knobList() {
     // Type et Date toujours sur la 1re ligne ; dessous, le compte, ou De et Vers côte à côte : rien ne saute en changeant de type
     const L = [{ k: 'type', l: 'Type', items: SENS.map(([v, t]) => ({ v, t, c: v === -1 ? 'neg' : v === 1 ? 'pos' : 'mv' })), get: () => st.kind, set: v => { st.kind = v; if (MOVE(v)) presetMove(v); } }];
-    const near = []; for (let i = -6; i <= 7; i++) near.push(i);
+    // peu de jours, puis « Autre date… » en haut comme en bas ; une date choisie ailleurs reste affichée à sa place
+    const near = [-2, -1, 0, 1, 2];
     if (!near.includes(st.day)) { near.push(st.day); near.sort((a, b) => a - b); }
-    L.push({ k: 'date', l: 'Date', items: near.map(v => ({ v, t: dayLabel(v) })).concat([{ v: 'other', t: 'Autre date…', c: 'none', defer: true }]), get: () => st.day, set: v => { if (v === 'other') setTimeout(otherDate, 260); else st.day = v; } });
+    const other = { v: 'other', t: 'Autre date…', c: 'none', defer: true };
+    L.push({ k: 'date', l: 'Date', items: [other].concat(near.map(v => ({ v, t: dayLabel(v) })), [other]), get: () => st.day, set: v => { if (v === 'other') setTimeout(otherDate, 260); else st.day = v; } });
     if (MOVE(st.kind) && ON) {
       L.push({ k: 'from', l: 'De', pre: 'De', items: ACCS(), get: () => st.from, set: v => { st.from = v; } });
       L.push({ k: 'to', l: 'Vers', pre: 'Vers', items: ACCS(), get: () => st.to, set: v => { st.to = v; } });
@@ -1701,13 +1700,17 @@ function viewHome(app) {
   function fitKt() {
     $$('#knobs .kt:not(.p):not(.n)').forEach(t => {
       const kn = $('.kn', t) || t, over = () => kn.scrollWidth > kn.clientWidth + 0.5 || t.scrollWidth > t.clientWidth + 0.5;
+      const kb = t.closest('.knob'); kb.classList.remove('slim');
       t.style.fontSize = ''; t.classList.remove('wrap');
-      let fs = 18; while (over() && fs > 14) { fs -= 1; t.style.fontSize = fs + 'px'; }
+      const f0 = parseFloat(getComputedStyle(t).fontSize) || 15.5, shrink = () => { let fs = f0; t.style.fontSize = ''; while (over() && fs > 13) { fs -= 0.5; t.style.fontSize = fs + 'px'; } };
+      shrink();
+      if (over()) { kb.classList.add('slim'); shrink(); }   // un peu plus de place : sans le petit signe
       if (over()) t.classList.add('wrap');   // encore trop long : sur deux lignes, jamais coupé
     });
   }
   // « Autre date » : la roulette de date habituelle
   function otherDate() {
+    dropKb();   // le choix du jour s'ouvre en bas : le clavier ne doit pas le cacher
     const inp = document.createElement('input'); inp.className = 'dpin'; inp.value = isoDate(noon(st.day));
     inp.addEventListener('change', () => {
       const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(inp.value); if (!m) return;
@@ -1726,7 +1729,7 @@ function viewHome(app) {
       const K = KN[j], el = box.children[j];
       const i0 = Math.max(0, K.items.findIndex(x => x.v === K.get()));
       GWK = K.k; el.classList.add('gwsrc');
-      return glassWheel(el, K.items, i0, { hold, y0, pre: K.pre, onClose: refresh, onPick: i => { used = true; entryOpen = true; if (KN[j] === K || KN[j]?.k === K.k) { KN[j].set(K.items[i].v); drawKnobs(); } } });
+      return glassWheel(el, K.items, i0, { hold, y0, pre: K.pre, onClose: refresh, onPick: i => { if (KN[j] === K || KN[j]?.k === K.k) { KN[j].set(K.items[i].v); drawKnobs(); } } });
     };
     box.addEventListener('contextmenu', e => { if (e.target.closest('.knob')) e.preventDefault(); });
     box.addEventListener('pointerdown', e => {
@@ -1755,15 +1758,8 @@ function viewHome(app) {
       if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); openFor(kOf(el), false); } });
   })();
 
-  let cents = null, entryOpen = false, used = false;
-  // ils s'effacent seulement : après Valider, en touchant le fond sans montant, en quittant la page ou l'appli sans montant,
-  // ou avec la coche du clavier quand rien n'a été tapé ni choisi
-  const closeEntry = (force) => {
-    if (!force && (cents > 0 || $('#gw') || $('#tpov'))) return;
-    entryOpen = false; used = false;
-    const a = document.activeElement; if (a === amt || a === input) a.blur();
-    refresh();
-  };
+  let cents = null;
+  const dropKb = () => { const a = document.activeElement; if (a === amt || a === input) a.blur(); };
   function refresh() {
     if (!document.contains(amt)) return;   // la page a changé entre-temps
     const raw = amt.value.trim();
@@ -1771,11 +1767,6 @@ function viewHome(app) {
     cents = a == null ? null : Math.abs(a);
     $('#btnOk').disabled = !(cents > 0 && !(MOVE(st.kind) && ON && st.from === st.to));
     $('#btnOk').classList.toggle('off', !(cents > 0 && !$('#btnOk').disabled));
-    // une fois affichés, les choix restent tant qu'on s'en sert ; fermer le clavier ou une roulette ne les efface pas
-    if (raw || input.value.trim() || [amt, input].includes(document.activeElement)) entryOpen = true;
-    const busy = entryOpen || cents > 0 || !!$('#tpov') || !!$('#gw');
-    $('#entry').classList.toggle('rest', !busy); $('#stage').classList.toggle('rest', !busy);
-    if (!busy && $('#stage').dataset.kb !== String(kbReserve())) layoutHome();   // hauteur du clavier apprise pendant la saisie : appliquée au repos
   }
   amt.addEventListener('input', () => {
     const raw = amt.value.trim();
@@ -1784,25 +1775,15 @@ function viewHome(app) {
     refresh();
   });
   input.addEventListener('input', refresh);
-  $('#hPr').addEventListener('change', () => { used = true; refresh(); });
-  $('#hStar').addEventListener('change', () => { used = true; refresh(); });
-  // toucher le fond vide de la page de saisie
-  $('.home.p1').addEventListener('pointerdown', e => {
-    if (e.target.closest('input,.knob,.f3,.ok,button,a')) return;
-    const a = document.activeElement;
-    if (a === amt || a === input) { a.blur(); return; }   // clavier ouvert : il se ferme, les choix restent
-    if (!(cents > 0)) closeEntry();   // clavier déjà fermé, rien tapé : les choix s'effacent
-  });
+  // toucher le fond vide de la page de saisie : le clavier se ferme, c'est tout
+  $('.home.p1').addEventListener('pointerdown', e => { if (!e.target.closest('input,.knob,.f3,.ok,button,a')) dropKb(); });
   let sw = null;
   $('.home.p1').addEventListener('touchstart', e => { const t = e.touches[0]; sw = e.touches.length === 1 && !e.target.closest('.knob') ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
   $('.home.p1').addEventListener('touchmove', e => {
     if (!sw) return; const t = e.touches[0], dx = t.clientX - sw.x, dy = t.clientY - sw.y;
     if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy)) { sw = null; return; }   // c'est un changement de page
-    if (dy > 40 && dy > Math.abs(dx) * 1.5) { sw = null; const a = document.activeElement; if (a === amt || a === input) a.blur(); }
+    if (dy > 40 && dy > Math.abs(dx) * 1.5) { sw = null; dropKb(); }
   }, { passive: true });
-  const onVis = () => { if (!document.contains(amt)) return document.removeEventListener('visibilitychange', onVis); if (document.hidden && !(cents > 0)) closeEntry(true); };
-  document.addEventListener('visibilitychange', onVis);
-  window.__leaveEntry = () => { if (document.contains(amt) && !(cents > 0)) closeEntry(true); };
   // toucher un choix, une icône ou Valider ne ferme pas le clavier (et rien ne disparaît sous le doigt)
   const entry = $('#entry');
   entry.addEventListener('touchstart', e => { if (e.target.closest('.knob,.f3,.ok')) { e.preventDefault(); entry.classList.add('touch'); } }, { passive: false });
@@ -1816,9 +1797,6 @@ function viewHome(app) {
     const cb = $('input', t); cb.checked = !cb.checked; cb.dispatchEvent(new Event('change', { bubbles: true }));
   });
   entry.addEventListener('pointercancel', () => { tdown = null; entry.classList.remove('touch'); refresh(); });
-  // une fenêtre de choix qui s'ouvre ou se ferme : on regarde à nouveau s'il faut garder les choix
-  const mo = new MutationObserver(() => { if (!document.contains(entry)) return mo.disconnect(); if (!$('#gw') && !$('#tpov')) refresh(); });
-  mo.observe(document.body, { childList: true });
   // filet de sécurité : le clavier de l'iPhone s'est refermé mais la case garde le curseur → on la lâche
   let kbSeen = false;
   const onVV = () => {
@@ -1829,12 +1807,14 @@ function viewHome(app) {
   };
   window.visualViewport?.addEventListener('resize', onVV);
 
-  [amt, input].forEach(x => { x.addEventListener('focus', refresh); x.addEventListener('blur', () => { kbSeen = false; setTimeout(refresh, 120); }); });
+  // iOS ne doit jamais faire glisser la page pour montrer le champ : tout est déjà au-dessus du clavier
+  const noShift = () => { if (FINE()) return; [0, 60, 320].forEach(t => setTimeout(() => { if (window.scrollY || document.scrollingElement?.scrollTop) window.scrollTo(0, 0); }, t)); };
+  [amt, input].forEach(x => { x.addEventListener('focus', noShift); x.addEventListener('blur', () => { kbSeen = false; }); });
   amt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); input.focus(); } });
   input.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return; e.preventDefault();
     if (cents > 0) return save();
-    input.blur();   // la coche ferme le clavier, les choix restent
+    input.blur();   // sans montant, la coche ferme seulement le clavier
   });
   $('#barForm').addEventListener('submit', e => { e.preventDefault(); save(); });
   $('#btnOk').addEventListener('click', save);
@@ -1852,13 +1832,12 @@ function viewHome(app) {
     else { op.p = st.acc === 'esp' ? 'esp' : 'cb'; localStorage.setItem('budget-mode', op.p); }
     if ($('#hStar').checked) op.s = true;
     if ($('#hPr').checked) op.pr = true;
-    const when = st.day === 0 ? "aujourd'hui" : st.day === -1 ? 'hier' : st.day === 1 ? 'demain' : 'le ' + dayLabel(st.day);
-    if (!FINE()) document.activeElement?.blur?.();   // le clavier se ferme d'abord, puis les choix s'effacent
+    const when = { 0: "aujourd'hui", '-1': 'hier', '-2': 'avant-hier', 1: 'demain', 2: 'après-demain' }[st.day] || 'le ' + dayLabel(st.day);
+    if (!FINE()) dropKb();   // sur téléphone, le clavier se ferme
     setOp(k, id, op).then(() => toast(`Noté ${when} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}`, { label: 'Annuler', fn: () => delOp(k, id) }), () => {});
     input.value = ''; amt.value = ''; st.kind = -1; st.day = 0; $('#hStar').checked = false; $('#hPr').checked = false;
-    entryOpen = !!FINE(); used = false;
-    drawKnobs();
-    if (FINE()) amt.focus({ preventScroll: true }); else document.activeElement?.blur?.();
+    drawKnobs(); refresh();
+    if (FINE()) amt.focus({ preventScroll: true });
   }
   drawKnobs();
   bindPager(app);
@@ -1883,12 +1862,17 @@ function drawUpPage() {
     el.addEventListener('click', e => {
       if (e.target.closest('#upAll')) upcomingSheet('soon');
     });
-    // fondu doux en haut seulement quand la liste a défilé
-    const sc = $('.upscroll', el), top = () => sc.classList.toggle('scrolled', sc.scrollTop > 2);
-    sc.addEventListener('scroll', top, { passive: true });
+    // fondus doux en haut et en bas : ils apparaissent peu à peu selon le défilement (0 = rien à cacher)
+    const sc = $('.upscroll', el);
+    const fade = () => {
+      const t = Math.min(1, sc.scrollTop / 56), b = Math.min(1, Math.max(0, sc.scrollHeight - sc.clientHeight - sc.scrollTop) / 56);
+      sc.style.setProperty('--ft', t.toFixed(3)); sc.style.setProperty('--fb', b.toFixed(3));
+    };
+    sc.addEventListener('scroll', fade, { passive: true }); el.__fade = fade;
   }
   { const u = upcomingItems(), n = u.pinned.length + u.todo.length + u.soon.length, b = $('#upAll', el); b.hidden = !n; b.textContent = `Voir tout (${n})`; }
   drawUpcoming($('#upFull', el), 'left');
+  requestAnimationFrame(() => el.__fade?.());
 }
 
 /* ---------- accueil, page 2 : le mois jour par jour, les repères ---------- */
@@ -1995,7 +1979,7 @@ function bindPager(app) {
     const i = at(); dots.forEach((b, j) => { b.classList.toggle('on', j === i); b.setAttribute('aria-selected', j === i); });
     if (isDesk()) return;
     const w = Math.max(1, pg.clientWidth);
-    if (i !== HOME) { dropFocus(); window.__leaveEntry?.(); }   // on quitte la saisie : le clavier se ferme (les choix aussi, sans montant)
+    if (i !== HOME) dropFocus();   // on quitte la saisie : le clavier se ferme
     pages.forEach((x, j) => {
       if (j <= HOME) return;
       const vis = 1 - Math.min(1, Math.abs(pg.scrollLeft - j * w) / w);
@@ -3677,7 +3661,7 @@ function accMgrHtml() {
 const GUIDE_VERSION = 1;
 const GUIDE_EXISTING = true;
 const GUIDE = [
-  { hash: '#/', sel: '#barForm', text: 'Note ici chaque dépense ou gain : touche le montant, choisis le type, le compte et la date, puis Ajouter.' },
+  { hash: '#/', sel: '#barForm', text: 'Note ici chaque dépense ou gain : le montant, le motif, puis choisis le type, la date et le compte, et touche Ajouter.' },
   { hash: '#/', sel: '#dots', text: "Glisse vers la gauche pour voir tes repères du mois et tes comptes, vers la droite pour tes paiements à venir. Marque un paiement comme prévu : il reste en jaune et ne compte pas tant que tu ne l'as pas confirmé. Touche l'étoile pour épingler les plus importants." },
   { hash: '#/', sel: '#tabs [data-tab="recurrents"]', text: 'Loyer, abonnements, salaire : note-les ici une seule fois et choisis la fréquence. Ils s\'ajoutent tout seuls à tes mois.' },
   { hash: '#/reglages', sel: '#accCard', text: 'Tes comptes : compte courant, espèces, et ceux que tu ajoutes (livret, coffre…). Touche un compte pour voir son historique.' },
