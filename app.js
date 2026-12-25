@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.38';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.39';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -320,7 +320,38 @@ async function firebaseStore() {
 }
 
 /* --- opérations --- */
-const setOp = (k, id, op) => store.mergeMonth(k, { ops: { [id]: op } });
+const setOp = (k, id, op) => {
+  // une dépense en deux parts : l'objectif va sur les deux parts
+  const cur = S.months[k]?.ops?.[id];
+  if (cur?.l && op && Object.keys(op).length === 1 && 'g' in op) return store.mergeMonth(k, { ops: Object.fromEntries(linkIds(k, cur.l).map(i => [i, { g: op.g }])) });
+  return store.mergeMonth(k, { ops: { [id]: op } });
+};
+// les parts d'une même dépense (même champ « l » = id de la 1re part), la 1re d'abord
+function linkIds(k, l) { const ops = S.months[k]?.ops || {}; return Object.keys(ops).filter(i => ops[i].l === l).sort((a, b) => (a === l ? -1 : b === l ? 1 : (ops[a].c || 0) - (ops[b].c || 0))); }
+// une liste à afficher : les parts reliées deviennent une seule ligne (montant total, nom de la 1re part)
+function linkMerge(list) {
+  const out = [], seen = {};
+  for (const o of list) {
+    if (o.kind !== 'op' || !o.l) { out.push(o); continue; }
+    const g = seen[o.l];
+    if (g) { g.parts.push(o); continue; }
+    out.push(seen[o.l] = { parts: [o] });
+  }
+  return out.map(x => {
+    if (!x.parts) return x;
+    if (x.parts.length < 2) return x.parts[0];
+    const ps = x.parts.sort((a, b) => (a.id === a.l ? -1 : b.id === b.l ? 1 : (a.c || 0) - (b.c || 0))), h = ps[0];
+    return { ...h, v: ps.reduce((s, p) => s + p.v, 0), parts: ps, grp: h.l, pr: ps.some(p => p.pr), fut: ps.every(p => p.fut) };
+  });
+}
+const partsTxt = o => o.parts.map(p => `${accOn() ? accName(accOf(p)) : (MODES[p.p] || '')} ${money(Math.abs(p.v))}`).join(' · ');
+const partsDots = o => `<span class="dots2">${o.parts.slice(0, 2).map(p => `<i class="dot" style="background:${accOn() ? accColor(accOf(p)) : p.p === 'esp' ? 'var(--teal)' : 'var(--blue)'}"></i>`).join('')}</span>`;
+function openOpOrLink(k, id) {
+  const op = S.months[k]?.ops?.[id]; if (!op) return false;
+  if (op.l && linkIds(k, op.l).length > 1) linkSheet(k, op.l); else opSheet({ k, id, op });
+  return true;
+}
+
 const delOp = (k, id) => store.mergeMonth(k, { ops: { [id]: DEL } });
 
 // f = tous les combien de mois (1 par défaut : les récurrents déjà saisis restent mensuels)
@@ -1353,6 +1384,8 @@ Object.assign(ICON, {
   cash: SV('<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>'),
   filter: SV('<path d="M4 7h16M7 12h10M10 17h4"/>', 2.2),
   check: SV('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 2.4),
+  link: SV('<path d="M10 14a4.5 4.5 0 0 0 6.4 0l2.6-2.6a4.5 4.5 0 0 0-6.4-6.4L11.4 6.2M14 10a4.5 4.5 0 0 0-6.4 0L5 12.6a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/>', 2.1),
+  sort: SV('<path d="M7 4v16M4 7l3-3 3 3M17 20V4M14 17l3 3 3-3"/>', 2.1),
   tools: SV('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>', 2.2),
   target: SV('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".8" fill="currentColor"/>', 2),
   spark: SV('<path d="M12 3.5 13.9 10l6.6 2-6.6 2L12 20.5 10.1 14 3.5 12l6.6-2z"/>', 2),
@@ -1582,13 +1615,18 @@ function glassWheel(anchor, items, idx, opts) {
   let fit = [], offs = [];
   // repliée, le mot visé prend exactement la forme du mot du bouton : même taille, et mêmes lignes si le nom passe sur deux lignes
   let xf = -1;   // le mot visé est sur plusieurs lignes dans le bouton : fondu enchaîné au lieu d'un échange
+  const MUL = [];
   const measure = (k, closing) => {
     const t = textEl(), z = zoomOf(t), ts = getComputedStyle(t), tfs = (parseFloat(ts.fontSize) || 15.5) * z;
+    if (closing && rows[k] && !opts.wrapCopy) {   // même taille de police que le bouton ; l'échelle compense pour que rien ne saute au départ du repli
+      const r = rows[k], f0 = parseFloat(getComputedStyle(r.querySelector('.gwt') || r.lastChild).fontSize) || 18, rf = parseFloat(getComputedStyle(r).fontSize) || f0;
+      if (Math.abs(f0 - tfs) > 0.05) { r.style.fontSize = (rf * tfs / f0).toFixed(3) + 'px'; MUL[k] = f0 / tfs; }
+    }
     fit = rows.map(r => tfs / (parseFloat(getComputedStyle(r.querySelector('.gwt') || r.lastChild).fontSize) || 18));
     offs = rows.map(r => { const t = r.querySelector('.gwt'), d = r.querySelector('.adot'); return t && d ? (t.offsetLeft - d.offsetLeft) / 2 : 0; });
     rows.forEach(r => { const g = r.querySelector('.gwt'); if (g) { g.style.width = g.style.whiteSpace = g.style.lineHeight = g.style.textAlign = ''; } });
     const g = rows[k]?.querySelector('.gwt'); if (!g) return;
-    if (LEFT) { const dot = wordEl().querySelector?.('.adot'); if (dot) { gw.style.setProperty('--gwdot', (dot.getBoundingClientRect().width / tfs).toFixed(4) + 'em'); gw.style.setProperty('--gwdm', ((parseFloat(getComputedStyle(dot).marginRight) || 0) * zoomOf(dot) / tfs).toFixed(4) + 'em'); } }   // en em : juste même si le nom est écrit plus petit
+    { const dot = wordEl().querySelector?.('.adot'); if (dot) { gw.style.setProperty('--gwdot', (dot.getBoundingClientRect().width / tfs).toFixed(4) + 'em'); gw.style.setProperty('--gwdm', ((parseFloat(getComputedStyle(dot).marginRight) || 0) * zoomOf(dot) / tfs).toFixed(4) + 'em'); } }   // en em : juste même si le nom est écrit plus petit
     const lh = parseFloat(ts.lineHeight), fs = parseFloat(ts.fontSize) || 15.5, rect = t.getBoundingClientRect();
     if (lh > 0) g.style.lineHeight = (lh / fs).toFixed(4) + 'em';   // même hauteur de ligne que le bouton
     xf = -1;
@@ -1610,7 +1648,7 @@ function glassWheel(anchor, items, idx, opts) {
     }
   };
   measure(idx);
-  let pos = idx, cur = idx, done = false, anim = 0, s = 0, sAnim = 0, fold = null;
+  let pos = idx, cur = idx, done = false, anim = 0, s = 0, sAnim = 0, fold = null, CW = null;
   const lim = p => p < 0 ? p * 0.3 : p > n - 1 ? (n - 1) + (p - (n - 1)) * 0.3 : p;
   // s = 0 : la roulette est repliée sur le mot du bouton ; s = 1 : ouverte. Seuls les mots bougent, aucun fond.
   // l'état d'un mot pour une ouverture sv (0 à 1) et une position pv de la roulette
@@ -1619,9 +1657,15 @@ function glassWheel(anchor, items, idx, opts) {
     if (ad > (VIS + 1) / 2) return { o: 0, tf: null };
     const c0 = ay - top, x0 = LEFT ? 0 : ax - (left + W / 2), c = c0 + (H / 2 - c0) * sv, dx = x0 * (1 - sv);
     const o = Math.max(0, 1 - ad * 0.34) * (ad < 0.5 ? 1 : Math.max(0, Math.min(1, (sv - 0.45) / 0.55)));
-    const sc = (fit[i] || 1) * (1 - sv) + K * (1 + 0.1 * Math.max(0, 1 - ad) - Math.min(ad, 3) * 0.05) * sv;
+    const sc = (fit[i] || 1) * (1 - sv) + K * (MUL[i] || 1) * (1 + 0.1 * Math.max(0, 1 - ad) - Math.min(ad, 3) * 0.05) * sv;
     const ox = !LEFT && offs[i] ? offs[i] * ((fit[i] || 1) - sc) : 0;
-    return { o, tf: `translate(${(dx + ox).toFixed(2)}px,${(c + d * ROW * sv - ROW / 2).toFixed(2)}px) scale(${sc.toFixed(4)})` };
+    let tx = dx + ox;
+    if (CW && CW[i]) {   // repli : le début du mot (la pastille) rejoint sa place plus tôt que le reste ; plus de glissement de côté à l'arrivée
+      const sc1 = K * (MUL[i] || 1) * (1 + 0.1 * Math.max(0, 1 - ad) - Math.min(ad, 3) * 0.05), ox1 = offs[i] ? offs[i] * ((fit[i] || 1) - sc1) : 0;
+      const Lo = ox1 - CW[i] * sc1 / 2, Lc = x0 - CW[i] * (fit[i] || 1) / 2;
+      tx = Lc + (Lo - Lc) * sv * sv + CW[i] * sc / 2;
+    }
+    return { o, tf: `translate(${tx.toFixed(2)}px,${(c + d * ROW * sv - ROW / 2).toFixed(2)}px) scale(${sc.toFixed(4)})` };
   };
   const bgAt = sv => Math.min(1, sv * 1.15);
   // le verre : arrive après le départ des mots, repart avant qu'ils rentrent dans la bulle
@@ -1727,6 +1771,7 @@ function glassWheel(anchor, items, idx, opts) {
       opts.onClose?.();
     };
     ov.__finish = fin;
+    CW = LEFT ? null : rows.map(r => r.querySelector(':scope>span')?.offsetWidth || 0);
     foldTo(0, 460, pT, fin, settle);
   };
   const opened = performance.now();
@@ -1805,7 +1850,8 @@ var toolHead = (title, back, extra = '') => `<header class="top big"><div class=
 // dépenses (sign -1) ou gains (1) réellement comptés dans le mois : opérations et récurrents passés, sans les mouvements entre comptes
 function toolItems(k, sign, fut) {
   return monthOps(k, true).filter(o => !MOVE(o.p) && (fut || (!o.pr && !o.fut)) && Math.sign(o.v) === sign)
-    .map(o => ({ id: o.id, m: o.m || 'Sans motif', v: Math.abs(o.v), j: o.j, rec: o.kind === 'rec', dot: accOn() ? accColor(accOf(o)) : '', g: o.g, fut: !!(o.pr || o.fut), pr: !!o.pr }));
+    .map(o => ({ id: o.id, m: o.m || 'Sans motif', v: Math.abs(o.v), j: o.j, rec: o.kind === 'rec', dot: accOn() ? accColor(accOf(o)) : '', g: o.g, fut: !!(o.pr || o.fut), pr: !!o.pr, l: o.kind === 'op' ? o.l : null }))
+    .reduce((out, it) => { const h = it.l && out.find(x => x.l === it.l); if (h) { h.v += it.v; if (it.id === it.l) { h.id = it.id; h.m = it.m; } } else out.push(it); return out; }, []);
 }
 var tRow = (k, it, on) => `<button type="button" class="trow ${on ? 'on' : ''} ${it.fut ? 'fut' : ''}" data-tid="${esc(it.id)}" aria-pressed="${on}"><span class="ttx"><b>${esc(it.m)}</b><span>${it.dot ? `<i class="adot" style="background:${it.dot}"></i>` : ''}${esc(dayTxt(k, it.j))}${it.pr ? ' · prévu' : it.fut ? ' · à venir' : it.rec ? ' · récurrent' : ''}</span></span><span class="tv">${esc(money(it.v))}</span></button>`;
 // le symbole € suit toujours le montant tapé (ou l'exemple gris quand la case est vide)
@@ -2165,88 +2211,6 @@ new MutationObserver(() => { $$('.tools .tsum').forEach(b => { if (!b.__ro && su
 /* v1.38 : page « À venir » : le haut de page (date, Mon budget, boutons, bandeau) est recopié en tête de la liste.
    La liste défile toute seule (défilement du système, rebond compris) : tout bouge d'un seul bloc, sans calcul pendant le geste.
    Sur la page À venir posée, la copie remplace le vrai haut ; pendant un glissement vers la saisie, le vrai haut revient. */
-function upFull() {
-  const hv = $('.homeview'), pager = $('#pager'), sc = $('#upPage .upscroll');
-  if (!hv || !pager || !sc || isDesk()) return;
-  const tops = () => [...hv.children].filter(e => e !== pager && !e.classList.contains('amb') && !e.classList.contains('dots') && e.compareDocumentPosition(pager) & Node.DOCUMENT_POSITION_FOLLOWING);
-  const U = hv.__up || (hv.__up = {});
-  const state = () => {
-    const s = U.sc; if (!s || !s.isConnected) return;
-    const w = pager.clientWidth || 1, p0 = Math.max(0, Math.min(1, 1 - pager.scrollLeft / w)), st = s.scrollTop;
-    const home = p0 > 0.999, cl = home || Math.abs(st) > 0.5;
-    hv.classList.toggle('upcl', cl);
-    const op = home ? 0 : cl ? 1 - p0 : 1;
-    for (const e of tops()) { const o = op >= 1 ? '' : op.toFixed(3); if (e.style.opacity !== o) e.style.opacity = o; e.style.pointerEvents = op < 0.5 ? 'none' : ''; }
-  };
-  const build = () => {
-    const s = U.sc, cp = s && $('.upclone', s); if (!cp || !hv.isConnected) return;
-    hv.classList.remove('upfull'); pager.style.marginTop = '';
-    const hh = pager.offsetTop, mt = parseFloat(getComputedStyle(pager).marginTop) || 0;
-    hv.style.setProperty('--hh', hh + 'px'); hv.style.setProperty('--hm', (mt - hh) + 'px');
-    hv.classList.add('upfull');
-    const hr = hv.getBoundingClientRect();
-    cp.innerHTML = '';
-    for (const e of tops()) {
-      const c = e.cloneNode(true); c.removeAttribute('id'); c.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));
-      c.style.opacity = c.style.pointerEvents = c.style.transform = '';
-      const r = e.getBoundingClientRect();
-      Object.assign(c.style, { position: 'absolute', margin: '0', top: (r.top - hr.top) + 'px', left: (r.left - hr.left) + 'px', width: r.width + 'px', height: r.height + 'px', boxSizing: 'border-box' });
-      cp.append(c);
-    }
-    cp.style.height = hh + 'px'; cp.style.marginLeft = cp.style.marginTop = '0';
-    const cr = cp.getBoundingClientRect();
-    const pgr = s.closest('.pg').getBoundingClientRect(), pr = pager.getBoundingClientRect();   // place dans sa page, quelle que soit la page affichée
-    cp.style.marginLeft = (pgr.left - cr.left + hr.left - pr.left) + 'px'; cp.style.width = hr.width + 'px';
-    cp.style.marginTop = (hr.top - (cr.top + s.scrollTop)) + 'px';
-    state();
-  };
-  if (!U.on) {   // une fois par accueil : glissement des pages, changements du haut de page, taille
-    U.on = 1;
-    pager.addEventListener('scroll', state, { passive: true });
-    let q = 0; const later = () => { if (!q) q = requestAnimationFrame(() => { q = 0; build(); }); };
-    const mo = new MutationObserver(later);
-    const watch = () => { mo.disconnect(); mo.observe(hv, { childList: true }); tops().forEach(e => mo.observe(e, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class', 'hidden', 'href', 'aria-label', 'src'] })); };
-    U.watch = () => { watch(); later(); };
-    new MutationObserver(() => U.watch()).observe(hv, { childList: true });
-    watch();
-    if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (hv.isConnected) later(); else ro.disconnect(); }); ro.observe(hv); tops().forEach(e => ro.observe(e)); }
-  }
-  if (U.sc !== sc || !$('.upclone', sc)) {   // la liste a été redessinée : on remet la copie en tête
-    U.sc = sc;
-    const cp = document.createElement('div'); cp.className = 'upclone'; cp.setAttribute('aria-hidden', 'true');
-    sc.prepend(cp);
-    sc.addEventListener('scroll', state, { passive: true });
-    if (!sc.__lock) {   // un seul sens à la fois
-      sc.__lock = 1;
-      let g = null, snapT = 0;
-      const snapBack = () => { clearTimeout(snapT); snapT = setTimeout(() => { pager.style.scrollSnapType = ''; }, 520); };
-      sc.addEventListener('touchstart', e => { if (e.touches.length !== 1) { g = null; return; } const t = e.touches[0]; g = { x: t.clientX, y: t.clientY, l0: pager.scrollLeft, mode: null, s: [[performance.now(), t.clientX]] }; }, { passive: true });
-      sc.addEventListener('touchmove', e => {
-        if (!g || e.touches.length !== 1) return;
-        const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
-        if (!g.mode) { if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.3) { g.mode = 'h'; clearTimeout(snapT); pager.style.scrollSnapType = 'none'; g.x = t.clientX; } else if (Math.abs(dy) > 8) g.mode = 'v'; }
-        if (g.mode !== 'h') return;
-        const w = pager.clientWidth; pager.scrollLeft = Math.max(0, Math.min(w, g.l0 - (t.clientX - g.x)));
-        g.s.push([performance.now(), t.clientX]); if (g.s.length > 5) g.s.shift();
-      }, { passive: true });
-      const end = () => {
-        const G = g; g = null; if (!G || G.mode !== 'h') return;
-        const w = pager.clientWidth, [t0, x0] = G.s[0], [t1, x1] = G.s[G.s.length - 1], v = (x1 - x0) / Math.max(1, t1 - t0);
-        const go = pager.scrollLeft > w * 0.28 || v < -0.35;
-        pager.scrollTo({ left: go && v < 0.35 ? w : 0, behavior: 'smooth' }); snapBack();
-      };
-      sc.addEventListener('touchend', end); sc.addEventListener('touchcancel', end);
-    }
-    cp.addEventListener('click', e => {   // les boutons de la copie touchent les vrais
-      const t = e.target.closest('a,button'); if (!t || !cp.contains(t)) return;
-      e.preventDefault(); e.stopPropagation();
-      const path = []; for (let x = t; x !== cp; x = x.parentElement) path.unshift([...x.parentElement.children].indexOf(x));
-      let o = { children: tops() }; for (const i of path) { o = o.children[i]; if (!o) return; }
-      o.click();
-    });
-  }
-  build();
-}
 
 function viewHome(app) {
   const d = now();
@@ -2306,7 +2270,7 @@ function viewHome(app) {
       const syncKind = () => { if (st.from && st.to && st.from !== st.to) st.kind = moveKind(st.from, st.to); };
       L.push({ k: 'from', l: 'De', pre: 'De', items: ACCS(), get: () => st.from, set: v => { if (v === st.to && st.from) st.to = st.from; st.from = v; syncKind(); } });
       L.push({ k: 'to', l: 'Vers', pre: 'Vers', items: ACCS(), get: () => st.to, set: v => { if (v === st.from && st.to) st.from = st.to; st.to = v; syncKind(); } });
-    } else L.push({ k: 'acc', l: 'Compte', items: ACCS(), get: () => st.acc, set: v => { st.acc = v; localStorage.setItem('budget-acc', v); } });
+    } else L.push({ k: 'acc', l: 'Compte', items: ACCS().concat(ON && accList().length > 1 ? [{ v: '__2', t: 'Deux comptes', c: 'two' }] : []), get: () => st.acc, set: v => { if (v === '__2' && st.acc !== '__2') st.acc1 = st.acc; st.acc = v; if (v !== '__2') { localStorage.setItem('budget-acc', v); st.two = null; } } });
     const OB = st.kind === -1 ? OBJS() : [];
     if (OB.length) {
       if (st.obj && !OB.some(o => o.id === st.obj)) st.obj = '';
@@ -2359,7 +2323,7 @@ function viewHome(app) {
       const K = KN[j], el = box.children[j];
       const i0 = Math.max(0, K.items.findIndex(x => x.v === K.get()));
       GWK = K.k; el.classList.add('gwsrc');
-      return glassWheel(el, K.items, i0, { hold, y0, pre: K.pre, onClose: refresh, redraw: drawKnobs, onPick: i => { if (KN[j] === K || KN[j]?.k === K.k) KN[j].set(K.items[i].v); } });
+      return glassWheel(el, K.items, i0, { hold, y0, pre: K.pre, onClose: () => { refresh(); if (K.k === 'acc' && st.acc === '__2') twoSheet(); }, redraw: drawKnobs, onPick: i => { if (KN[j] === K || KN[j]?.k === K.k) KN[j].set(K.items[i].v); } });
     };
     box.addEventListener('contextmenu', e => { if (e.target.closest('.knob')) e.preventDefault(); });
     box.addEventListener('pointerdown', e => {
@@ -2451,8 +2415,42 @@ function viewHome(app) {
   $('#barForm').addEventListener('submit', e => { e.preventDefault(); save(); });
   $('#btnOk').addEventListener('click', save);
 
+  // deux comptes : on tape seulement la part du 1er compte, le reste va sur le 2e
+  function twoSheet() {
+    const accs = accList(), cash = accBase(true), main = accDefault(false);
+    const tw = st.two || { a: cash && cash !== main ? cash : accs[0].id, b: main && main !== cash ? main : accs[1].id, part: null };
+    const totIn = !(cents > 0);
+    openSheet(`<h2>Deux comptes</h2>
+      <div class="sub" id="tTot">${totIn ? 'Tape le total, puis la part du 1er compte.' : `Total : <b>${esc(money(cents))}</b>. Tape la part du 1er compte, le reste va sur l'autre.`}</div>
+      <div class="form two">
+        ${totIn ? `<label class="tw-l">Total<input id="t0" type="text" inputmode="decimal" placeholder="0,00" aria-label="Total"></label>` : ''}
+        <div class="tw-r"><div class="tw-a">${segHtml('tA', accOpts(), tw.a, 'accs')}</div><input id="tP" type="text" inputmode="decimal" placeholder="0,00" aria-label="Part du 1er compte" value="${tw.part ? esc((tw.part / 100).toFixed(2).replace('.', ',')) : ''}"></div>
+        <div class="tw-r"><div class="tw-a">${segHtml('tB', accOpts(), tw.b, 'accs')}</div><span class="tw-rest" id="tR">Reste : —</span></div>
+        <div class="err" id="tErr"></div>
+      </div>
+      <div class="btnrow"><button class="btn" id="tNo">Annuler</button><button class="btn primary" id="tOk">OK</button></div>`, p => {
+      const A = bindSeg(p, 'tA', () => { if (A.get() === B.get()) B.set(accs.find(x => x.id !== A.get()).id); calc(); }), B = bindSeg(p, 'tB', () => { if (A.get() === B.get()) A.set(accs.find(x => x.id !== B.get()).id); calc(); });
+      const total = () => totIn ? Math.abs(parseAmount($('#t0', p).value) || 0) : cents;
+      const calc = () => { const T = total(), P = Math.abs(parseAmount($('#tP', p).value) || 0), r = T - P; $('#tR', p).textContent = 'Reste : ' + (T && P && r > 0 ? money(r) : '—'); $('#tErr', p).textContent = T && P && r <= 0 ? 'La part doit être plus petite que le total.' : ''; return [T, P, r]; };
+      $$('input', p).forEach(i => { i.addEventListener('input', calc); eurIn?.(i); });
+      calc();
+      setTimeout(() => $(totIn ? '#t0' : '#tP', p).focus({ preventScroll: true }), 80);
+      const back = () => { if (!st.two) { st.acc = st.acc1 && st.acc1 !== '__2' ? st.acc1 : accDefault(false); drawKnobs(); } };
+      $('#tNo', p).addEventListener('click', () => { closeSheet(); back(); });
+      $('#tOk', p).addEventListener('click', () => {
+        const [T, P, r] = calc();
+        if (!T) { $('#tErr', p).textContent = 'Indique le total.'; return; }
+        if (!P || r <= 0) { $('#tErr', p).textContent = 'Indique la part du 1er compte (plus petite que le total).'; return; }
+        st.two = { a: A.get(), b: B.get(), part: P };
+        if (totIn) { amt.value = (T / 100).toFixed(2).replace('.', ','); amt.dispatchEvent(new Event('input', { bubbles: true })); }
+        closeSheet(); drawKnobs(); refresh();
+      });
+      p.__onClose = back;
+    });
+  }
   function save() {
     if ($('#btnOk').disabled) return;
+    if (st.acc === '__2' && !MOVE(st.kind) && (!st.two || st.two.part >= cents)) return twoSheet();
     const kind = st.kind, isRet = MOVE(kind);
     const date = now(); if (st.day) date.setDate(date.getDate() + st.day);   // l'heure de maintenant, comme avant
     const v = isRet ? cents : cents * Number(kind);
@@ -2466,9 +2464,17 @@ function viewHome(app) {
     if ($('#hPr').checked) op.pr = true;
     const ob = kind === -1 && st.obj ? OBJS(k).find(o => o.id === st.obj) : null;
     if (ob) { op.g = ob.id; const mm = op.m.trim().toLowerCase(); if (mm && !(ob.mots || []).includes(mm)) objSave({ [ob.id]: { mots: (ob.mots || []).concat(mm).slice(-30) } }); }
+    const ops2 = { [id]: op };
+    if (st.acc === '__2' && st.two && !isRet) {   // deux parts reliées : chacune sur son compte
+      const id2 = newId(), sg = Math.sign(v), tw = st.two;
+      const pa = c => ({ p: S.profile.comptes[c]?.e ? 'esp' : 'cb', a: c });
+      Object.assign(op, { v: sg * tw.part, ...pa(tw.a), l: id });
+      ops2[id2] = { ...op, v: sg * (cents - tw.part), ...pa(tw.b), c: op.c + 1, l: id };
+    }
     const when = { 0: "aujourd'hui", '-1': 'hier', '-2': 'avant-hier', 1: 'demain', 2: 'après-demain' }[st.day] || 'le ' + dayLabel(st.day);
     if (!FINE()) dropKb();   // sur téléphone, le clavier se ferme
-    setOp(k, id, op).then(() => toast(`Noté ${when} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}${ob ? ` · ${ob.n} : ${objLine(ob, k)}` : ''}`, { label: 'Annuler', fn: () => delOp(k, id) }), () => {});
+    store.mergeMonth(k, { ops: ops2 }).then(() => toast(`Noté ${when} : ${op.m || 'sans motif'} ${isRet ? money(v) : signed(v)}${ops2[id].l ? ' · deux comptes' : ''}${ob ? ` · ${ob.n} : ${objLine(ob, k)}` : ''}`, { label: 'Annuler', fn: () => store.mergeMonth(k, { ops: Object.fromEntries(Object.keys(ops2).map(x => [x, DEL])) }) }), () => {});
+    if (st.acc === '__2') st.acc = st.acc1 && st.acc1 !== '__2' ? st.acc1 : accDefault(false); st.two = null;
     input.value = ''; amt.value = ''; st.kind = -1; st.day = 0; st.obj = ''; st.objHand = false; $('#hStar').checked = false; $('#hPr').checked = false;
     drawKnobs(); refresh();
     if (FINE()) amt.focus({ preventScroll: true });
@@ -2506,7 +2512,6 @@ function drawUpPage() {
   }
   { const u = upcomingItems(), n = u.pinned.length + u.todo.length + u.soon.length, b = $('#upAll', el); b.hidden = !n; b.textContent = `Voir tout (${n})`; }
   drawUpcoming($('#upFull', el), 'left');
-  requestAnimationFrame(upFull);
   requestAnimationFrame(() => el.__fade?.());
 }
 
@@ -2918,8 +2923,8 @@ function viewTable(app, arg) {
   const nf2 = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const amtTxt = o => MOVE(o.p) ? nf2.format(Math.abs(o.v) / 100) : (o.v < 0 ? '−' : '+') + nf2.format(Math.abs(o.v) / 100);
   const PCOL = { cb: 'var(--blue)', esp: 'var(--teal)', ret: 'var(--ink3)', depot: 'var(--ink3)', vir: 'var(--ink3)' };
-  const dotOf = o => `<i class="dot" style="background:${ON ? accColor(accOf(o)) : PCOL[o.p] || 'var(--ink3)'}"></i>`;
-  const where = o => ON ? opWhere(o) : (MODES[o.p] || '');
+  const dotOf = o => o.parts ? partsDots(o) : `<i class="dot" style="background:${ON ? accColor(accOf(o)) : PCOL[o.p] || 'var(--ink3)'}"></i>`;
+  const where = o => o.parts ? partsTxt(o) : ON ? opWhere(o) : (MODES[o.p] || '');
   const opCls = (o, future) => (o.pr ? ' pr' : '') + (o.fut || (o.kind === 'rec' && future) ? ' fut' : '') + (o.kind === 'rec' ? ' rec' : '');
   const valCls = o => o.pr ? 'pv' : MOVE(o.p) ? 'ret' : cls(o.v);
   const titleOf = o => esc(`${o.m || 'Sans motif'} ${MOVE(o.p) ? money(o.v) : signed(o.v)} · ${where(o)}${o.t ? ' · ' + o.t : ''}${o.kind === 'rec' ? ' · récurrent' : ''}${o.pr ? ' · prévu, pas encore compté' : ''}`);
@@ -2946,8 +2951,8 @@ function viewTable(app, arg) {
     if (vue === 'tableau') {
       let rows = `<div class="dayh"><div>Jour</div><div>Opérations</div><div class="tr">Total</div></div>`;
       for (let d = 1; d <= nDays; d++) {
-        const ops = byDay[d], iso = `${y}-${pad(m)}-${pad(d)}`, future = iso > todayIso;
-        const t = totalsOf(ops);
+        const ops0 = byDay[d], ops = linkMerge(ops0), iso = `${y}-${pad(m)}-${pad(d)}`, future = iso > todayIso;
+        const t = totalsOf(ops0);
         const cells = ops.map(o => `<button type="button" class="op${opCls(o, future)}" data-id="${esc(o.id)}" title="${titleOf(o)}"><span class="m"><span>${esc(o.m || 'Sans motif')}</span></span><span class="v ${valCls(o)}${amtTxt(o).length > 8 ? ' lg' : ''}">${dotOf(o)}${esc(amtTxt(o))}</span></button>`).join('')
           + (ops.length < 3 ? `<button type="button" class="op addc" data-day="${d}" aria-label="Ajouter le ${d}"><span>+</span></button>` : '');
         const more = ops.length > 3 ? ops.length - 3 : 0;
@@ -2976,9 +2981,9 @@ function viewTable(app, arg) {
     } else {
       let html = '';
       for (let d = 1; d <= nDays; d++) {
-        const ops = byDay[d]; if (!ops.length) continue;
-        const iso = `${y}-${pad(m)}-${pad(d)}`, future = iso > todayIso;
-        const t = totalsOf(ops);
+        const ops0 = byDay[d]; if (!ops0.length) continue;
+        const ops = linkMerge(ops0), iso = `${y}-${pad(m)}-${pad(d)}`, future = iso > todayIso;
+        const t = totalsOf(ops0);
         html += `<div class="lday ${iso === todayIso ? 'today' : ''}" data-d="${d}"><button type="button" class="lh" data-dayx="${d}"><span>${esc(cap(JOURS[wday(y, m, d)]))} ${d} ${esc(MOIS[m - 1].toLowerCase())}</span>${t.all.dep || t.all.gain ? `<span class="num ${t.all.diff > 0 ? 'pos' : ''}">${esc(signed(t.all.diff))}</span>` : ''}</button>
           <div class="list">${ops.map(o => `<button type="button" class="row${opCls(o, future)}" data-id="${esc(o.id)}">${dotOf(o)}<span class="in"><span class="tx"><b class="wrap">${esc(o.m || 'Sans motif')}</b><span>${o.pr ? 'Prévu · ' : ''}${o.kind === 'rec' ? (o.fut ? 'Récurrent à venir · ' : 'Récurrent · ') : ''}${esc(where(o))}${o.t ? ' · ' + esc(o.t) : ''}</span></span><span class="val ${valCls(o)}">${esc(MOVE(o.p) ? money(o.v) : signed(o.v))}</span></span></button>`).join('')}</div></div>`;
       }
@@ -3094,7 +3099,7 @@ function viewTable(app, arg) {
     const c = e.target.closest('[data-id]'); if (!c) return;
     const id = c.dataset.id;
     if (id.startsWith('r:')) return recOccurrenceSheet(k, id.slice(2));
-    const op = S.months[k]?.ops?.[id]; if (op) opSheet({ k, id, op });
+    openOpOrLink(k, id);
   });
   const rowOf = d => $(`#tw [data-d="${d}"]`);
   const centerOn = el => {
@@ -3128,6 +3133,13 @@ function viewTable(app, arg) {
     };
     S.keepScroll = true; place(); requestAnimationFrame(place);
   }
+  S.focusOp = f => {   // va sur une opération du tableau et la met en avant (comme « Aujourd'hui »)
+    const cell = $(`#tw [data-id="${CSS.escape(f.id)}"]`), target = cell || rowOf(f.j); if (!target) return;
+    centerOn(target);
+    const cs = cell?.closest('.cells'); if (cs) cs.scrollLeft = cell.offsetLeft - cs.offsetLeft;
+    target.classList.remove('flash1'); void target.offsetWidth; target.classList.add('flash1');
+    clearTimeout(target.__f1); target.__f1 = setTimeout(() => target.classList.remove('flash1'), 2400);
+  };
   const focus = sessionStorage.getItem('budget-focus');
   if (focus) {
     sessionStorage.removeItem('budget-focus');
@@ -3148,22 +3160,57 @@ function viewTable(app, arg) {
 /* ---------- fenêtre : toutes les opérations d'un jour ---------- */
 function daySheet(k, d) {
   const [y, m] = kParts(k);
-  const ops = monthOps(k).filter(o => o.j === d);
-  const t = totalsOf(ops);
+  const ops0 = monthOps(k).filter(o => o.j === d);
+  const t = totalsOf(ops0);
   const date = new Date(y, m - 1, d);
-  openSheet(`<h2>${esc(JOURS[date.getDay()])} ${d} ${esc(MOIS[m - 1].toLowerCase())}</h2>
+  const ON = accOn();
+  // le compte d'une opération (pour un virement : les deux côtés)
+  const accKey = o => ON ? accOf(o) : o.p === 'esp' ? 'esp' : 'cb';
+  const accLbl = a => ON ? accName(a) : a === 'esp' ? 'Espèces' : 'Carte';
+  const sides = o => !MOVE(o.p) ? [[accKey(o), o.v]] : ON ? [[accOf(o), -Math.abs(o.v)], [accTo(o), Math.abs(o.v)]] : o.p === 'ret' ? [['cb', -Math.abs(o.v)], ['esp', Math.abs(o.v)]] : [['esp', -Math.abs(o.v)], ['cb', Math.abs(o.v)]];
+  const accs = [...new Set(ops0.flatMap(o => sides(o).map(s => s[0])))];
+  const canSort = accs.length > 1;
+  let mode = canSort && localStorage.getItem('budget-daysort') === 'acc' ? 'acc' : 'time';
+  const rowHtml = (o, v, sub) => `<button type="button" class="item rowbtn ${o.pr ? 'pr' : ''} ${o.fut ? 'fut' : ''}" data-id="${esc(o.id)}">
+      <span class="main"><span class="t">${o.pr ? '<i class="dot" style="background:var(--yellow);margin-right:6px"></i>' : ''}${esc(o.m || 'Sans motif')}</span><span class="s">${sub}</span></span>
+      <span class="amt ${MOVE(o.p) && v == null ? 'ret' : cls(v ?? o.v)}">${esc(v == null ? (MOVE(o.p) ? money(o.v) : signed(o.v)) : signed(v))}</span></button>`;
+  const timeHtml = () => { const L = linkMerge(ops0); return L.length ? `<div class="card" style="margin:0"><div class="list">${L.map(o => rowHtml(o, null, esc(`${o.pr ? 'Prévu · ' : ''}${o.parts ? partsTxt(o) : opWhere(o)}${o.t ? ' · ' + o.t : ''}`))).join('')}</div></div>` : '<div class="card" style="margin:0"><div class="list"><div class="empty">Aucune opération ce jour-là.</div></div></div>'; };
+  const accHtml = () => accs.map(a => {
+    const rows = ops0.flatMap(o => sides(o).filter(s => s[0] === a).map(s => [o, s[1]]));
+    const tot = rows.reduce((s, [o, v]) => s + (o.pr || o.fut ? 0 : v), 0);
+    return `<div class="dacc"><div class="dah">${ON ? accDot(a) : `<i class="dot" style="background:${a === 'esp' ? 'var(--teal)' : 'var(--blue)'}"></i>`}<b>${esc(accLbl(a))}</b><span class="${cls(tot)}">${esc(signed(tot))}</span></div>
+      <div class="card" style="margin:0"><div class="list">${rows.map(([o, v]) => rowHtml(o, v, esc(`${o.pr ? 'Prévu · ' : ''}${MOVE(o.p) ? (v < 0 ? 'Vers ' + accLbl(ON ? accTo(o) : o.p === 'ret' ? 'esp' : 'cb') : 'De ' + accLbl(ON ? accOf(o) : o.p === 'ret' ? 'cb' : 'esp')) + ' · ' : o.l && linkIds(k, o.l).length > 1 ? 'Une partie de « ' + (S.months[k].ops[o.l]?.m || o.m) + ' » · ' : ''}${o.t || ''}`.replace(/ · $/, '')))).join('')}</div></div></div>`;
+  }).join('');
+  openSheet(`<div class="dsh"><h2>${esc(JOURS[date.getDay()])} ${d} ${esc(MOIS[m - 1].toLowerCase())}</h2>${canSort ? `<button type="button" class="fbtn dsort" id="dSort" aria-label="Trier" aria-haspopup="menu">${ICON.sort}</button>` : ''}</div>
     <div class="sub">Dépenses <b class="neg">${esc(money(t.all.dep))}</b> · Entrées <b class="pos">${esc(money(t.all.gain))}</b></div>
-    <div class="card" style="margin:0"><div class="list">${ops.length ? ops.map(o => `<button type="button" class="item rowbtn" data-id="${esc(o.id)}">
-      <span class="main"><span class="t">${o.pr ? '<i class="dot" style="background:var(--yellow);margin-right:6px"></i>' : ''}${esc(o.m || 'Sans motif')}</span><span class="s">${o.pr ? 'Prévu · ' : ''}${esc(opWhere(o))}${o.t ? ' · ' + esc(o.t) : ''}</span></span>
-      <span class="amt ${MOVE(o.p) ? 'ret' : cls(o.v)}">${esc(MOVE(o.p) ? money(o.v) : signed(o.v))}</span></button>`).join('') : '<div class="empty">Aucune opération ce jour-là.</div>'}</div></div>
+    <div id="dList"></div>
     <button class="btn primary" id="dAdd">+ Ajouter une opération ce jour</button>
     <button class="btn" data-close>Fermer</button>`, p => {
+    const box = $('#dList', p);
+    const draw = () => { box.innerHTML = mode === 'acc' ? accHtml() : timeHtml(); $('#dSort', p)?.classList.toggle('on', mode === 'acc'); };
+    draw();
     $('#dAdd', p).addEventListener('click', () => opSheet({ k, day: d }));
-    $$('[data-id]', p).forEach(b => b.addEventListener('click', () => {
+    box.addEventListener('click', e => {
+      const b = e.target.closest('[data-id]'); if (!b) return;
       const id = b.dataset.id;
       if (id.startsWith('r:')) return recOccurrenceSheet(k, id.slice(2));
-      const op = S.months[k]?.ops?.[id]; if (op) opSheet({ k, id, op });
-    }));
+      openOpOrLink(k, id);
+    });
+    // le menu de tri : même petit menu que le filtre de la recherche
+    const closeM = () => { $('#fmenu')?.remove(); document.removeEventListener('pointerdown', out, true); };
+    const out = e => { if (!e.target.closest('#fmenu') && !e.target.closest('#dSort')) closeM(); };
+    $('#dSort', p)?.addEventListener('click', () => {
+      if ($('#fmenu')) return closeM();
+      const mm = document.createElement('div'); mm.id = 'fmenu'; mm.setAttribute('role', 'menu'); mm.classList.add('dmenu');
+      const r = $('#dSort', p).getBoundingClientRect();
+      mm.style.top = `${Math.round(r.bottom + 8)}px`; mm.style.right = `${Math.round(window.innerWidth - r.right)}px`;
+      const li = (v, l) => `<button type="button" class="fi" role="menuitemradio" aria-checked="${mode === v}" data-ds="${v}"><span class="ck">${mode === v ? ICON.check : ''}</span><span class="fl">${l}</span></button>`;
+      mm.innerHTML = `<div class="fh">Trier :</div>${li('time', 'Par heure')}${li('acc', 'Par compte')}`;
+      document.body.append(mm); document.addEventListener('pointerdown', out, true);
+      requestAnimationFrame(() => mm.classList.add('in'));
+      mm.addEventListener('click', e => { const b = e.target.closest('[data-ds]'); if (!b) return; mode = b.dataset.ds; localStorage.setItem('budget-daysort', mode); draw(); closeM(); });
+    });
+    const mo = new MutationObserver(() => { if (!p.isConnected) { closeM(); mo.disconnect(); } }); mo.observe(document.body, { childList: true, subtree: true });
   });
 }
 
@@ -3173,6 +3220,52 @@ function restoreSheet(k, rids) {
     <div class="stack">${rids.map(rid => { const r = S.profile.recurrents[rid]; return `<div class="item"><div class="main"><div class="t">${esc(r.m)}</div><div class="s">${esc(signed(r.v))} · ${TAG[r.p]}</div></div><button class="btn small" data-r="${esc(rid)}">Rétablir</button></div>`; }).join('')}</div>
     <button class="btn" data-close>Fermer</button>`, p => {
     $$('[data-r]', p).forEach(b => b.addEventListener('click', () => { store.mergeMonth(k, { skip: { [b.dataset.r]: DEL } }); closeSheet(); toast('Rétabli pour ce mois.'); }));
+  });
+}
+
+/* ---------- fenêtre : une dépense payée sur deux comptes ---------- */
+function linkSheet(k, l) {
+  const ids = linkIds(k, l), ops = S.months[k]?.ops || {}; if (ids.length < 2) { const op = ops[ids[0]]; if (op) opSheet({ k, id: ids[0], op }); return; }
+  const h = ops[ids[0]], tot = ids.reduce((s, i) => s + ops[i].v, 0), [y, m] = kParts(k);
+  openSheet(`<h2>${esc(h.m || 'Sans motif')}</h2>
+    <div class="sub"><b class="${cls(tot)}">${esc(signed(tot))}</b> · ${esc(cap(JOURS[wday(y, m, h.j)]))} ${h.j} ${esc(MOIS[m - 1].toLowerCase())}${h.t ? ' · ' + esc(h.t) : ''}</div>
+    <div class="secth lkh">Payé avec ${ids.length === 2 ? 'deux comptes' : ids.length + ' comptes'}</div>
+    <div class="card" style="margin:0"><div class="list">${ids.map(i => { const o = ops[i]; return `<button type="button" class="row" data-pid="${esc(i)}">${accOn() ? accDot(accOf(o)) : ''}<span class="in"><span class="tx"><b>${esc(accOn() ? accName(accOf(o)) : MODES[o.p] || '')}</b><span>${esc(o.m || 'Sans motif')}</span></span><span class="val ${cls(o.v)}">${esc(signed(o.v))}</span><span class="chev">${ICON.chevR}</span></span></button>`; }).join('')}</div></div>
+    <p class="hint lkhint">Touche une part pour la modifier.</p>
+    <div class="btnrow"><button class="btn" id="lSplit">Séparer</button><button class="btn primary" data-close>OK</button></div>`, p => {
+    $$('[data-pid]', p).forEach(b => b.addEventListener('click', () => { const o = S.months[k]?.ops?.[b.dataset.pid]; if (o) opSheet({ k, id: b.dataset.pid, op: o }); }));
+    $('#lSplit', p).addEventListener('click', () => {
+      store.mergeMonth(k, { ops: Object.fromEntries(ids.map(i => [i, { l: DEL }])) }); closeSheet();
+      toast('Séparées : de nouveau deux dépenses.', { label: 'Annuler', fn: () => store.mergeMonth(k, { ops: Object.fromEntries(ids.map(i => [i, { l }])) }) });
+    });
+  });
+}
+// relier : la dépense ouverte + celle qu'on touche (les plus proches d'abord : même jour, puis le reste du mois)
+function linkPick(k, id) {
+  const ops = S.months[k]?.ops || {}, o = ops[id]; if (!o) return;
+  const sg = Math.sign(o.v), [y, m] = kParts(k);
+  // la plus probable d'abord : un mot du nom en commun, puis l'heure la plus proche
+  const words = new Set((o.m || '').toLowerCase().split(/[^a-zà-ÿ0-9]+/).filter(w => w.length > 2));
+  const near = x => (x.m || '').toLowerCase().split(/[^a-zà-ÿ0-9]+/).some(w => w.length > 2 && words.has(w)) ? 1 : 0;
+  const tmin = t => { const r = /^(\d\d):(\d\d)$/.exec(t || ''); return r ? +r[1] * 60 + +r[2] : null; };
+  const mins = x => { const a = tmin(o.t), b = tmin(x.t); return a == null || b == null ? 9999 : Math.abs(a - b); };
+  const cand = Object.entries(ops).filter(([i, x]) => i !== id && !MOVE(x.p) && Math.sign(x.v) === sg && !(x.l && linkIds(k, x.l).length > 1))
+    .map(([i, x]) => ({ id: i, ...x })).sort((a, b) => (a.j === o.j ? 0 : 1) - (b.j === o.j ? 0 : 1) || Math.abs(a.j - o.j) - Math.abs(b.j - o.j) || near(b) - near(a) || mins(a) - mins(b));
+  const same = cand.filter(x => x.j === o.j), other = cand.filter(x => x.j !== o.j);
+  const row = x => `<button type="button" class="row" data-lk="${esc(x.id)}">${accOn() ? accDot(accOf(x)) : ''}<span class="in"><span class="tx"><b>${esc(x.m || 'Sans motif')}</b><span>${x.j !== o.j ? esc(cap(JOURS[wday(y, m, x.j)]).slice(0, 3) + '. ' + x.j) + ' · ' : ''}${esc(opWhere(x))}${x.t ? ' · ' + esc(x.t) : ''}</span></span><span class="val ${cls(x.v)}">${esc(signed(x.v))}</span></span></button>`;
+  openSheet(`<h2>Relier à « ${esc(o.m || 'Sans motif')} »</h2>
+    <div class="sub">${esc(signed(o.v))} · ${esc(opWhere(o))}. Touche l'autre partie de ${sg < 0 ? 'la dépense' : 'ce gain'}.</div>
+    ${same.length ? `<div class="secth lkh">Le même jour</div><div class="card" style="margin:0"><div class="list">${same.map(row).join('')}</div></div>` : ''}
+    ${other.length ? `<div class="secth lkh">Autres jours de ${esc(MOIS[m - 1].toLowerCase())}</div><div class="card" style="margin:0"><div class="list">${other.map(row).join('')}</div></div>` : ''}
+    ${cand.length ? '' : `<div class="empty">Aucune autre ${sg < 0 ? 'dépense' : 'entrée'} en ${esc(MOIS[m - 1].toLowerCase())}.</div>`}
+    <button class="btn" data-close>Annuler</button>`, p => {
+    $$('[data-lk]', p).forEach(b => b.addEventListener('click', () => {
+      const j = b.dataset.lk, x = ops[j], g = o.g || x?.g;
+      const patch = { [id]: { l: id }, [j]: { l: id } }; if (g) { patch[id].g = g; patch[j].g = g; }
+      store.mergeMonth(k, { ops: patch }); closeSheet();
+      setTimeout(() => { if (location.hash.startsWith('#/tableau') && S.focusOp) S.focusOp({ id, j: o.j }); else { sessionStorage.setItem('budget-focus', JSON.stringify({ id, j: o.j })); location.hash = `#/tableau/${k}`; } }, 180);
+      toast(`Reliées : ${o.m || 'sans motif'} ${signed(o.v + (x?.v || 0))}`, { label: 'Annuler', fn: () => store.mergeMonth(k, { ops: { [id]: { l: DEL }, [j]: { l: DEL } } }) });
+    }));
   });
 }
 
@@ -3204,6 +3297,7 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
       <div class="err" id="fErr"></div>
     </div>
     ${o.pr && !isNew ? '<button class="btn confirm" id="fOkPr">✓ C\'est arrivé : le compter</button>' : ''}
+    ${!isNew && !fromRec && !MOVE(o.p) && o.v ? (o.l && linkIds(k, o.l).length > 1 ? `<button type="button" class="btn lkbtn" id="fLkSee">${ICON.link}Une partie de « ${esc(S.months[k].ops[o.l]?.m || o.m || 'Sans motif')} » · voir les parts</button><button type="button" class="btn lkcut" id="fLkCut">Séparer les parts</button>` : `<button type="button" class="btn lkbtn" id="fLk">${ICON.link}Relier à ${o.v < 0 ? 'une autre dépense' : 'un autre gain'}</button>`) : ''}
     <div class="btnrow"><button class="btn" data-close>Annuler</button>${isNew ? '' : '<button class="btn danger" id="fDel">Supprimer</button>'}<button class="btn primary" id="fSave">Enregistrer</button></div>`, p => {
     const fpEl = $('[data-seg="fp"]', p);
     let lastKind = null;
@@ -3250,6 +3344,11 @@ function opSheet({ k, id, op, day, fromRec, kind: kind0 }) {
       closeSheet();
       toast(isNew ? 'Ajouté.' : 'Modifié.');
     });
+    $('#fLk', p)?.addEventListener('click', () => linkPick(k, id));
+    $('#fLkSee', p)?.addEventListener('click', () => linkSheet(k, o.l));
+    $('#fLkCut', p)?.addEventListener('click', () => { const l = o.l, ids = linkIds(k, l); if (ids.length < 2) return;
+      store.mergeMonth(k, { ops: Object.fromEntries(ids.map(i => [i, { l: DEL }])) }); closeSheet();
+      toast('Séparées : de nouveau deux dépenses.', { label: 'Annuler', fn: () => store.mergeMonth(k, { ops: Object.fromEntries(ids.map(i => [i, { l }])) }) }); });
     $('#fOkPr', p)?.addEventListener('click', () => {
       setOp(k, id, { pr: DEL }); closeSheet();
       toast('Confirmé : compté dans les totaux.', { label: 'Annuler', fn: () => setOp(k, id, { pr: true }) });

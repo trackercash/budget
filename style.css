@@ -1047,12 +1047,13 @@ html.dark .chart.b-doux .cd i{box-shadow:inset 0 1px 0 rgba(255,255,255,.30),ins
 .knob.gwsrc .kv{opacity:1}
 .knob.gwsrc .kt:not(.p):not(.n) .kg{opacity:0}
 .knob.gwsrc .kt small{opacity:0;transition:opacity .2s ease}
-.knob.gwsrc.gwback .kt small{opacity:1;transition:opacity .42s cubic-bezier(.22,1,.36,1)}
+.knob.gwsrc.gwback .kt small{opacity:1;transition:opacity .3s cubic-bezier(.22,1,.36,1) .16s}   /* « De » revient quand le nom a quitté sa place */
 .gwland .kg,.gwland small{transition:none!important}
 
 /* roulette alignée à gauche (compte du prévisionnel) : pastilles en colonne, aucun mouvement de côté */
 .gw.left .gwi{justify-content:flex-start;padding:0;transform-origin:0 50%}
 .gw.left .gwi .adot{width:var(--gwdot,.57em);height:var(--gwdot,.57em);margin:0 var(--gwdm,.57em) 0 0}
+.gw:not(.left) .gwi .adot{width:var(--gwdot,.516em);height:var(--gwdot,.516em);margin:0 var(--gwdm,.4516em) 0 0}
 .gw.left .gwi .gwt{text-align:left}
 .gwi{font-weight:var(--gwfw,600)}
 .fcsum .fcab .adot{flex:none}
@@ -1177,13 +1178,6 @@ html.dark .chart.b-doux .cd i{box-shadow:inset 0 1px 0 rgba(255,255,255,.30),ins
 .empty.upe .tlink{padding:6px 0}
 
 /* v1.37 : « À venir » : la page entière défile, le haut de page est dans la liste */
-.homeview.upfull>header,.homeview.upfull>.banner{z-index:3}
-.homeview.upfull .pager{margin-top:var(--hm);padding-top:var(--hh);z-index:1}
-.homeview.upfull .pager>.pg:first-child{margin-top:calc(-1 * var(--hh))}
-.homeview.upfull .home.p0 .upscroll{padding-top:0}
-.upclone{position:relative;flex:none;visibility:hidden;margin-bottom:4px;pointer-events:none}
-.homeview.upcl .upclone{visibility:visible;pointer-events:auto}
-.upclone .syncslot{visibility:hidden}
 
 .tbar3{margin:-4px 4px 10px}
 .tfut{display:inline-flex;align-items:center;gap:6px;background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue);border:0;border-radius:999px;padding:7px 13px;font-size:14px;font-weight:500;font-family:inherit;-webkit-tap-highlight-color:transparent;transition:background-color .2s}
@@ -1216,4 +1210,42 @@ html.dark .gwpl{background:linear-gradient(180deg,rgba(72,72,78,.62),rgba(44,44,
 .gwmore.on{opacity:1}
 
 /* v1.38 : page « À venir » : la liste défile seulement de haut en bas ; le changement de page est piloté à part */
-@media (max-width:899px){ .homeview.upfull .home.p0 .upscroll{touch-action:pan-y} }
+.home.p0 .upscroll{overflow-x:hidden;overscroll-behavior-x:auto;overscroll-behavior-y:contain}   /* la liste ne défile que de haut en bas */
+@media (max-width:899px){ .homeview .pager{overscroll-behavior-x:none} }   /* pas de rebond élastique au bout des pages */
+
+.home.p0 .upscroll{-webkit-mask-image:linear-gradient(to bottom,rgba(0,0,0,calc(1 - var(--ft,0))) 0,#000 14px)!important;mask-image:linear-gradient(to bottom,rgba(0,0,0,calc(1 - var(--ft,0))) 0,#000 14px)!important}
+
+/* ================= maquette : dépenses sur deux comptes, fenêtre du jour ================= */
+.dots2{display:inline-flex;align-items:center;margin-right:0}
+.dots2 .dot{margin-right:0!important}
+.dots2 .dot+.dot{margin-left:-3px;box-shadow:0 0 0 1.5px var(--card)}
+.op .v .dots2{margin-right:4px}
+.btn.lkbtn{display:flex;align-items:center;justify-content:center;gap:8px;color:var(--blue);font-weight:500}
+.btn.lkbtn svg.ico{width:19px;height:19px;flex:none}
+.secth.lkh{margin:6px 4px -4px}
+.lkhint{margin:-2px 4px 0;text-align:center}
+.dsh{display:flex;align-items:center;justify-content:center;position:relative;min-height:38px}
+.dsh h2{margin:0}
+.dsh .dsort{position:absolute;right:0;top:50%;transform:translateY(-50%);width:34px;height:34px}
+.dsh .dsort svg.ico{width:17px;height:17px}
+#dList{display:flex;flex-direction:column;gap:14px}
+.dacc{display:flex;flex-direction:column;gap:6px}
+.dah{display:flex;align-items:center;gap:8px;padding:0 6px;font-size:15px}
+.dah b{flex:1;font-weight:600}
+.dah span{font-weight:600;font-variant-numeric:tabular-nums}
+.item.rowbtn.fut,.item.rowbtn.pr{opacity:.6}
+#fmenu.dmenu{min-width:200px;z-index:120}
+.form.two{gap:12px}
+.form.two{min-width:0;max-width:100%}
+.form.two .tw-r{display:flex;flex-direction:column;align-items:stretch;gap:8px;min-width:0;max-width:100%}
+.form.two .tw-a{min-width:0;max-width:100%;overflow:hidden}
+.form.two .eurw{position:relative;display:block;padding:0}
+.form.two .eurw>input{width:100%;margin:0}
+.form.two .tw-r>input{width:100%}
+.form.two .tw-rest{display:block;padding:12px 14px;border-radius:12px;background:var(--card);font-size:17px;font-weight:600;color:var(--ink2);font-variant-numeric:tabular-nums}
+.form.two .tw-l{display:flex;flex-direction:column;gap:8px;color:var(--ink2);font-size:15px}
+.form.two .tw-l .eurw,.form.two .tw-l>input{width:100%}
+.knob .kt.two{color:var(--blue)}
+.gwi.two{color:var(--blue)}
+
+.btn.lkcut{color:var(--red);font-weight:500}
