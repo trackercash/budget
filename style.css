@@ -514,8 +514,6 @@ body[data-view="login"] #toast{bottom:calc(var(--safe-b) + 18px)}
 
 /* iPhone, appli installée (iOS 26 et plus) : la barre d'état (heure, batterie) prend la couleur de la bande fixe tout en haut,
    au lieu d'un flou noir. Couleur d'accueil sur l'accueil, couleur du fond ailleurs. */
-#topfill{position:fixed;top:0;left:0;right:0;height:16px;background-color:var(--bg);z-index:25;pointer-events:none}
-body[data-view="home"] #topfill{background-color:var(--amb)}
 html,body{overscroll-behavior-y:none}
 /* appli installée : la page commence sous l'heure ; on laisse au moins la hauteur de la bande pour que rien ne passe dessous */
 @media (max-width:899px){ :root{--safe-t:max(env(safe-area-inset-top,0px),16px)} }
@@ -554,7 +552,6 @@ html,body{overscroll-behavior-y:none}
   .rcols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
   .rcols>section>.secth:first-child{margin:4px 16px 8px;font-size:15px;font-weight:600;color:var(--ink)}
   .scr{max-width:720px;margin:0 auto;padding-bottom:60px}
-  #topfill{display:none}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{#tabs,#mbar,#fade,.stick .acts{display:none}}
@@ -712,7 +709,6 @@ body.enter :not(.pre)>.home .split i{transform-origin:0 50%;animation:barx .34s 
 .rtin{-webkit-backdrop-filter:blur(22px) saturate(1.8);backdrop-filter:blur(22px) saturate(1.8)}
 .rbub{pointer-events:none}.rtin{pointer-events:auto}
 /* Récurrents : la liste s'efface doucement sous la bande du haut, sans fond autour de la bulle */
-body[data-view="recurrents"] #topfill{display:none}   /* la bulle flotte seule, comme le dock : la liste glisse librement derrière */
 .row .tx>span.rs1{}
 .row .tx>span.rs2{margin-top:0}
 .foot .ver{display:block;font-size:10px;margin-top:3px;opacity:.75;letter-spacing:.02em}
@@ -1249,3 +1245,13 @@ html.dark .gwpl{background:linear-gradient(180deg,rgba(72,72,78,.62),rgba(44,44,
 .gwi.two{color:var(--blue)}
 
 .btn.lkcut{color:var(--red);font-weight:500}
+
+/* v1.40 : bande de l'heure. Aucun élément fixe en haut : l'iPhone prend alors la couleur du fond de la page, et la change
+   dans la même image que la page (essai sur l'iPhone de Joyna, méthode 6). Accueil = couleur d'accueil, ailleurs = fond. */
+html{background-color:var(--bg)}
+@media (max-width:899px){
+  html:has(body[data-view="home"]),body[data-view="home"]{background-color:var(--amb)}
+  body[data-view="home"] .homeview{background-color:var(--bg)}
+}
+.homeview .amb .ambp{position:absolute;left:0;top:0;width:0;height:var(--ambS);visibility:hidden}
+.home.p0 .uph h2,.home.p0 .uph .upc-more,.home.p0 .upfull>.secth{transition:color .25s ease}

@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.39';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.40';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -1838,11 +1838,11 @@ var objOps = (id, k = todayK()) => Object.entries(S.months[k]?.ops || {}).filter
 var objSpent = (id, k) => objOps(id, k).reduce((s, o) => s - o.v, 0);
 var objLine = (o, k) => { const s = objSpent(o.id, k), r = o.max - s; return `${money(s)} sur ${money(o.max)}`.replace(/ (?=€)/g, '\u00a0') + (r >= 0 ? ` · il reste ${money(r)}` : ` · ${money(-r)} de trop`); };
 // le motif tapé a déjà été compté dans un objectif (ou a servi à le créer) : il est proposé tout seul
-function objMatch(m) {
+function objMatch(m, k0 = todayK()) {
   m = (m || '').trim().toLowerCase(); if (!m) return '';
-  const ob = OBJS(); if (!ob.length) return '';
+  const ob = OBJS(k0); if (!ob.length) return '';
   const hit = ob.find(o => (o.mots || []).includes(m)); if (hit) return hit.id;
-  for (let k = todayK(), i = 0; i < 3; i++, k = prevK(k)) for (const o of Object.values(S.months[k]?.ops || {})) if (o.g && (o.m || '').trim().toLowerCase() === m && ob.some(x => x.id === o.g)) return o.g;
+  for (let k = k0, i = 0; i < 3; i++, k = prevK(k)) for (const o of Object.values(S.months[k]?.ops || {})) if (o.g && (o.m || '').trim().toLowerCase() === m && ob.some(x => x.id === o.g)) return o.g;
   return '';
 }
 var dayTxt = (k, j) => { const [y, m] = kParts(k); return `${cap(JOURS_C[wday(y, m, j)])} ${j} ${MOIS[m - 1].toLowerCase()}`; };
@@ -2000,6 +2000,7 @@ function objSheet(id, k = todayK()) {
     <div class="form objf">
       <label class="ofl"><span>Nom</span><input id="oN" type="text" value="${esc(o.n)}" maxlength="40"></label>
       <label class="ofl"><span>Maximum par mois</span><input id="oM" type="text" inputmode="decimal" value="${esc((o.max / 100).toFixed(2).replace('.', ',').replace(',00', ''))}"></label>
+      <label class="ofl"><span>À partir de</span><input id="oF" class="din" type="text" readonly value="${esc(kLabel(o.from || todayK()))}"></label>
     </div>
     ${started ? `<div class="secth">Comptées ce mois-ci</div>
     ${ops.length ? `<div class="list oops">${ops.map(x => `<div class="row"><span class="in"><span class="tx"><b>${esc(x.m || 'Sans motif')}</b><span>${esc(dayTxt(k, x.j))}</span></span><span class="tv">${esc(money(-x.v))}</span><button type="button" class="orm" data-orm="${esc(x.oid)}">Retirer</button></span></div>`).join('')}</div>`
@@ -2008,7 +2009,9 @@ function objSheet(id, k = todayK()) {
     <div class="btnrow"><button class="btn danger" id="oDel">Supprimer</button><button class="btn primary" id="oOk">Enregistrer</button></div>`, p => {
     $$('[data-orm]', p).forEach(b => b.addEventListener('click', () => { const oid = b.dataset.orm; setOp(k, oid, { g: DEL }); b.closest('.row').remove(); toast('Retirée de l’objectif.', { label: 'Annuler', fn: () => setOp(k, oid, { g: id }) }); }));
     eurIn($('#oM', p));
-    const keep = () => ({ n: $('#oN', p).value.trim() || o.n, max: parseAmount($('#oM', p).value) || o.max });
+    let from = o.from || todayK();
+    $('#oF', p).addEventListener('click', e => { e.preventDefault(); $('#oF', p).blur(); wheelSheet(from, false, k2 => { from = k2; $('#oF', p).value = kLabel(k2); }); });
+    const keep = () => ({ n: $('#oN', p).value.trim() || o.n, max: parseAmount($('#oM', p).value) || o.max, from });
     $('#oAddB', p)?.addEventListener('click', () => { const v = keep(); objSave({ [id]: v }).then(() => objAddSheet(id, v.n, free, k)); });
     $('#oOk', p).addEventListener('click', () => { objSave({ [id]: keep() }).then(() => { closeSheet(); route(); }); });
     $('#oDel', p).addEventListener('click', () => {
@@ -2257,6 +2260,9 @@ function viewHome(app) {
     st.from = from; st.to = kind === 'ret' ? other(from, cash) : kind === 'depot' ? other(from, banks) : other(from, S.profile.comptes[from]?.e ? cash : banks);
   }
   // les boutons : un par thème ; glisser haut / bas = choix suivant ou précédent, toucher = la roulette avec tous les choix
+  // le mois de la date choisie (les objectifs proposés sont ceux de ce mois-là)
+  const selK = () => { const d = now(); if (st.day) d.setDate(d.getDate() + st.day); return mkey(d.getFullYear(), d.getMonth() + 1); };
+  const objAuto = () => { if (!st.objHand && st.kind === -1) st.obj = objMatch(input.value, selK()); };
   function knobList() {
     // Type et Date toujours sur la 1re ligne ; dessous, le compte, ou De et Vers côte à côte : rien ne saute en changeant de type
     const L = [{ k: 'type', l: 'Type', items: SENS.map(([v, t]) => ({ v, t, c: v === -1 ? 'neg' : v === 1 ? 'pos' : 'mv' })), get: () => st.kind, set: v => { st.kind = v; if (MOVE(v)) presetMove(v); } }];
@@ -2264,14 +2270,14 @@ function viewHome(app) {
     const near = [-2, -1, 0, 1, 2];
     if (!near.includes(st.day)) { near.push(st.day); near.sort((a, b) => a - b); }
     const other = { v: 'other', t: 'Autre date…', c: 'none', defer: true };
-    L.push({ k: 'date', l: 'Date', items: [other].concat(near.map(v => ({ v, t: dayLabel(v) })), [other]), get: () => st.day, set: v => { if (v === 'other') setTimeout(otherDate, 260); else st.day = v; } });
+    L.push({ k: 'date', l: 'Date', items: [other].concat(near.map(v => ({ v, t: dayLabel(v) })), [other]), get: () => st.day, set: v => { if (v === 'other') setTimeout(otherDate, 260); else { st.day = v; objAuto(); } } });
     if (MOVE(st.kind) && ON) {
       // même compte des deux côtés : les deux s'échangent ; le type suit les comptes (c'est lui qui est enregistré)
       const syncKind = () => { if (st.from && st.to && st.from !== st.to) st.kind = moveKind(st.from, st.to); };
       L.push({ k: 'from', l: 'De', pre: 'De', items: ACCS(), get: () => st.from, set: v => { if (v === st.to && st.from) st.to = st.from; st.from = v; syncKind(); } });
       L.push({ k: 'to', l: 'Vers', pre: 'Vers', items: ACCS(), get: () => st.to, set: v => { if (v === st.from && st.to) st.from = st.to; st.to = v; syncKind(); } });
     } else L.push({ k: 'acc', l: 'Compte', items: ACCS().concat(ON && accList().length > 1 ? [{ v: '__2', t: 'Deux comptes', c: 'two' }] : []), get: () => st.acc, set: v => { if (v === '__2' && st.acc !== '__2') st.acc1 = st.acc; st.acc = v; if (v !== '__2') { localStorage.setItem('budget-acc', v); st.two = null; } } });
-    const OB = st.kind === -1 ? OBJS() : [];
+    const OB = st.kind === -1 ? OBJS(selK()) : [];
     if (OB.length) {
       if (st.obj && !OB.some(o => o.id === st.obj)) st.obj = '';
       L.push({ k: 'obj', l: 'Objectif', items: [{ v: '', t: 'Sans objectif', c: 'none' }].concat(OB.map(o => ({ v: o.id, t: o.n }))), get: () => st.obj, set: v => { st.obj = v; st.objHand = true; } });
@@ -2309,7 +2315,7 @@ function viewHome(app) {
     inp.addEventListener('change', () => {
       const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(inp.value); if (!m) return;
       const t = noon(0), x = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12);
-      st.day = Math.round((x - t) / 86400000); drawKnobs();
+      st.day = Math.round((x - t) / 86400000); objAuto(); drawKnobs();
     });
     dateOpen(inp);
   }
@@ -2370,7 +2376,7 @@ function viewHome(app) {
   });
   input.addEventListener('input', refresh);
   // motif déjà compté dans un objectif : l'objectif se choisit tout seul (on peut toujours le changer)
-  input.addEventListener('input', () => { if (st.objHand || st.kind !== -1) return; const g = objMatch(input.value); if (g !== st.obj) { st.obj = g; if (!$('#gw')) drawKnobs(); } });
+  input.addEventListener('input', () => { if (st.objHand || st.kind !== -1) return; const g = objMatch(input.value, selK()); if (g !== st.obj) { st.obj = g; if (!$('#gw')) drawKnobs(); } });
   // toucher le fond vide de la page de saisie : le clavier se ferme, c'est tout
   $('.home.p1').addEventListener('pointerdown', e => { if (!e.target.closest('input,.knob,.f3,.ok,button,a')) dropKb(); });
   let sw = null;
@@ -2406,6 +2412,17 @@ function viewHome(app) {
   // iOS ne doit jamais faire glisser la page pour montrer le champ : tout est déjà au-dessus du clavier
   const noShift = () => { if (FINE()) return; [0, 60, 320].forEach(t => setTimeout(() => { if (window.scrollY || document.scrollingElement?.scrollTop) window.scrollTo(0, 0); }, t)); };
   [amt, input].forEach(x => { x.addEventListener('focus', noShift); x.addEventListener('blur', () => { kbSeen = false; }); });
+  // iOS fait monter la page pour « montrer » le champ pendant que le clavier sort, puis elle redescend : on l'empêche dès le toucher
+  [amt, input].forEach(x => {
+    let t0 = null;
+    x.addEventListener('touchstart', e => { const t = e.touches[0]; t0 = !FINE() && document.activeElement !== x && e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null; }, { passive: true });
+    x.addEventListener('touchend', e => {
+      const a = t0; t0 = null; if (!a) return;
+      const t = e.changedTouches[0]; if (Math.hypot(t.clientX - a.x, t.clientY - a.y) > 10) return;   // c'était un glissement
+      e.preventDefault(); x.focus({ preventScroll: true });
+      const n = x.value.length; try { x.setSelectionRange(n, n); } catch (err) { /* rien */ }
+    }, { passive: false });
+  });
   amt.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); input.focus(); } });
   input.addEventListener('keydown', e => {
     if (e.key !== 'Enter') return; e.preventDefault();
@@ -2494,6 +2511,29 @@ function viewHome(app) {
 }
 
 /* ---------- accueil, page de gauche : tout « À venir » ---------- */
+// une couleur CSS quelconque → [r, g, b]
+const rgbOf = (() => { let pr; return c => { if (!pr) { pr = document.createElement('i'); pr.style.display = 'none'; document.body.append(pr); } pr.style.color = ''; pr.style.color = c; const m = getComputedStyle(pr).color.match(/[\d.]+/g) || [0, 0, 0]; return m.slice(0, 3).map(Number); }; })();
+const relLum = c => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+const contrast = (a, b) => { const x = relLum(a), y = relLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+// mêmes repères que le dégradé de .homeview .amb (part du fond, de 0 à 1)
+const AMB_STOPS = [[0, 0], [40, .03], [85, .09], [130, .18], [175, .30], [220, .43], [265, .57], [310, .70], [355, .82], [395, .91], [430, .97], [460, 1]];
+function upTint(el) {
+  if (!el || matchMedia('(min-width:900px)').matches) return;
+  const amb = el.closest('.homeview')?.querySelector('.amb'); if (!amb) return;
+  let pb = amb.querySelector('.ambp'); if (!pb) { pb = document.createElement('i'); pb.className = 'ambp'; amb.append(pb); }
+  const top = amb.getBoundingClientRect().top, S0 = pb.offsetHeight;
+  const rs = getComputedStyle(document.documentElement), A = rgbOf(rs.getPropertyValue('--amb')), B = rgbOf(rs.getPropertyValue('--bg'));
+  const W = [255, 255, 255], INK = rgbOf(rs.getPropertyValue('--ink'));
+  const share = y => { y -= S0; if (y <= 0) return 0; for (let i = 1; i < AMB_STOPS.length; i++) { const [y1, f1] = AMB_STOPS[i], [y0, f0] = AMB_STOPS[i - 1]; if (y <= y1) return f0 + (f1 - f0) * (y - y0) / (y1 - y0); } return 1; };
+  for (const t of el.querySelectorAll('.uph h2, .uph .upc-more, .upfull > .secth')) {
+    const r = t.getBoundingClientRect(); if (!r.height) continue;
+    const f = share(r.top + r.height / 2 - top);
+    let c = '';
+    if (f < 0.97) { const bg = A.map((v, i) => v + (B[i] - v) * f); c = contrast(W, bg) >= contrast(INK, bg) ? '#fff' : 'var(--ink)'; }
+    else if (t.tagName === 'H2' || t.classList.contains('upc-more')) c = '';   // sur le fond uni : couleurs normales
+    if (t.dataset.tint !== c) { t.dataset.tint = c; t.style.color = c; }
+  }
+}
 function drawUpPage() {
   const el = $('#upPage'); if (!el) return;
   if (!el.__init) {
@@ -2508,7 +2548,8 @@ function drawUpPage() {
       const t = Math.min(1, sc.scrollTop / 56), b = Math.min(1, Math.max(0, sc.scrollHeight - sc.clientHeight - sc.scrollTop) / 56);
       sc.style.setProperty('--ft', t.toFixed(3)); sc.style.setProperty('--fb', b.toFixed(3));
     };
-    sc.addEventListener('scroll', fade, { passive: true }); el.__fade = fade;
+    sc.addEventListener('scroll', () => { fade(); upTint(el); }, { passive: true }); el.__fade = () => { fade(); upTint(el); };
+    addEventListener('resize', () => upTint(el));
   }
   { const u = upcomingItems(), n = u.pinned.length + u.todo.length + u.soon.length, b = $('#upAll', el); b.hidden = !n; b.textContent = `Voir tout (${n})`; }
   drawUpcoming($('#upFull', el), 'left');
