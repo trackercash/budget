@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.40';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.41';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -761,6 +761,7 @@ function openSheet(html, mount) {
   if (s.hidden) sheetPos = { y: getY(), x: $('#tw')?.scrollLeft ?? null, view: location.hash };
   s.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
   s.hidden = false;
+  sheetIn($('.panel', s));
   $('#toast').hidden = true;
   $('.backdrop', s).addEventListener('click', closeSheet);
   $$('[data-close]', s).forEach(b => b.addEventListener('click', closeSheet));
@@ -794,7 +795,7 @@ const RW_END = 'onscrollend' in window;
 function Wheel(opts) {
   // opts : items [{v, t}], value, loop, align ('c'|'r'|'l'), wide, label, onChange(v), onCenterTap(v)
   const items = opts.items, n = items.length, loop = !!opts.loop;
-  const reps = loop ? Math.max(5, Math.ceil(240 / n) | 1) : 1, mid = loop ? Math.floor(reps / 2) : 0;
+  const reps = loop ? Math.max(3, Math.ceil(100 / n) | 1) : 1, mid = loop ? Math.floor(reps / 2) : 0;
   const el = document.createElement('div');
   el.className = 'rw-c' + (opts.align === 'r' ? ' r' : opts.align === 'l' ? ' l' : '') + (opts.wide ? ' wide' : '');
   el.tabIndex = 0; el.setAttribute('role', 'listbox'); el.setAttribute('aria-label', opts.label || '');
@@ -865,27 +866,59 @@ const rwRange = (a, b, f = x => x) => Array.from({ length: b - a + 1 }, (_, i) =
 const RW_YEARS = y0 => rwRange(Math.min(2000, y0), Math.max(2100, y0));
 const RW_MONTHS = () => rwRange(1, 12, i => MOIS[i - 1]);
 
+// ouverture / fermeture des fenêtres du bas : le même mouvement doux partout (téléphone)
+const SHEET_EASE = 'cubic-bezier(.32,.72,0,1)', SHEET_IN = 440, SHEET_OUT = 320;
+const phoneSheet = () => !window.matchMedia('(min-width:700px)').matches && !!Element.prototype.animate;
+// la fenêtre est construite sous l'écran (elle s'y dessine déjà), puis monte du bas : l'animation attend deux images
+// fluides de suite (au plus 12 images), donc rien n'est sauté même si la construction prend du temps
+function sheetIn(pn) {
+  if (!phoneSheet()) return;
+  const OFF = 'translateY(calc(100% + 40px))';
+  pn.style.transition = 'none'; pn.style.transform = OFF;
+  let last = 0, calm = 0, n = 0;
+  const go = () => {
+    pn.style.transform = '';
+    pn.__in = pn.animate([{ transform: OFF }, { transform: 'translateY(0)' }], { duration: SHEET_IN, easing: SHEET_EASE });
+    pn.__in.onfinish = () => { pn.style.transition = ''; };
+  };
+  const wait = t => { if (!pn.isConnected) return; calm = last && t - last < 24 ? calm + 1 : 0; last = t; if (calm < 2 && ++n < 12) return requestAnimationFrame(wait); go(); };
+  requestAnimationFrame(wait);
+}
+// la fenêtre redescend depuis là où elle est ; pendant ce temps elle ne reçoit plus aucun toucher
+function sheetOut(pn, done) {
+  pn.__in?.cancel();
+  const from = getComputedStyle(pn).transform;
+  pn.style.transition = 'none';
+  const a = pn.animate([{ transform: from === 'none' ? 'translateY(0)' : from }, { transform: 'translateY(calc(100% + 40px))' }], { duration: SHEET_OUT, easing: SHEET_EASE, fill: 'forwards' });
+  a.onfinish = a.oncancel = done;
+}
+const tpovOpen = () => $('#tpov:not(.closing)');
 // fenêtre du bas qui porte une roulette (par-dessus tout, même au-dessus d'une autre fenêtre)
 let rwLifted = false;
 const kbHeight = () => { const vv = window.visualViewport; const m = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : 0; return m > 120 ? m : Math.round(window.innerHeight * .36); };
 function kbLift(on) {   // saisie au clavier : la fenêtre monte juste au-dessus du clavier, d'un seul mouvement doux
   rwLifted = on;
-  const pn = $('#tpov .panel'); if (!pn || window.matchMedia('(min-width:700px)').matches) return;
+  const pn = $('#tpov:not(.closing) .panel'); if (!pn || window.matchMedia('(min-width:700px)').matches) return;
   pn.style.transform = on ? `translateY(${-kbHeight()}px)` : '';
 }
 window.visualViewport?.addEventListener('resize', () => { if (rwLifted) kbLift(true); });
 function pickOpen(title, build, inp) {
-  if ($('#tpov')) return;
+  if (tpovOpen()) return;
   const ov = document.createElement('div'); ov.id = 'tpov';
   ov.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="grab"></div>
     <div class="sbar"><button type="button" class="l" data-x>Annuler</button><h2>${esc(title)}</h2><button type="button" class="rt" data-ok>OK</button></div><div class="rwb"></div></div>`;
   document.body.append(ov);
   const wheels = [];
   const close = () => {
-    rwLifted = false; ov.remove();
+    if (ov.classList.contains('closing')) return;
+    rwLifted = false;
+    const pn = $('.panel', ov);
+    if (phoneSheet() && !ov.dataset.dragged && pn) { ov.classList.add('closing'); ov.style.pointerEvents = 'none'; ov.setAttribute('aria-hidden', 'true'); sheetOut(pn, () => ov.remove()); }
+    else ov.remove();
     if (inp) { inp.focus({ preventScroll: true }); inp.blur(); }
   };
   const ok = build($('.rwb', ov), w => (wheels.push(w), w), close, $('[data-ok]', ov));
+  sheetIn($('.panel', ov));
   requestAnimationFrame(() => { wheels.forEach(w => w.mount()); wheels[0]?.el.focus({ preventScroll: true }); });
   $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
   $('[data-ok]', ov).addEventListener('click', () => { if ($('[data-ok]', ov).disabled) return; if (ok() !== false) close(); });
@@ -1047,7 +1080,7 @@ function dragToClose(pn, bd, dirty, close, host) {
       const dur = Math.max(.2, Math.min(.32, (h - dy) / Math.max(1.2, v) / 1000));
       place(h + 40, `${dur}s cubic-bezier(.3,.6,.4,1)`);
       host.style.pointerEvents = 'none';
-      setTimeout(() => { host.style.pointerEvents = ''; close(); }, dur * 1000 - 10);
+      setTimeout(() => { host.style.pointerEvents = ''; host.dataset.dragged = '1'; close(); delete host.dataset.dragged; }, dur * 1000 - 10);
     } else back();
   };
   pn.addEventListener('touchend', end);
@@ -1153,7 +1186,14 @@ const scroller = () => document.querySelector('.tscroll');
 const getY = () => scroller() ? scroller().scrollTop : window.scrollY;
 const setY = (y, smooth) => { const sc = scroller(); (sc || window).scrollTo({ top: y, behavior: smooth ? 'smooth' : 'auto' }); };
 function closeSheet() {
-  const s = $('#sheet'); s.hidden = true; s.innerHTML = '';
+  const s = $('#sheet');
+  // elle redescend dans une copie qui ne reçoit plus rien ; la vraie est vidée tout de suite (une autre peut s'ouvrir aussitôt)
+  const pn = !s.hidden && !s.dataset.dragged && phoneSheet() && $('.panel', s);
+  if (pn) {
+    const g = document.createElement('div'); g.id = 'sheet'; g.className = 'closing'; g.setAttribute('aria-hidden', 'true'); g.style.pointerEvents = 'none';
+    g.append(pn); document.body.append(g); sheetOut(pn, () => g.remove());
+  }
+  s.hidden = true; s.innerHTML = '';
   if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();   // referme le clavier
   const pos = sheetPos; sheetPos = null;
   if (!pos || pos.view !== location.hash) return;
@@ -1163,7 +1203,7 @@ function closeSheet() {
   const restore = () => { if (touched || location.hash !== pos.view || !$('#sheet').hidden) return; setY(pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
   restore(); requestAnimationFrame(restore); setTimeout(restore, 120); setTimeout(restore, 400);
 }
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden && !$('#tpov') && !$('#mpov')) closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#sheet').hidden && !tpovOpen() && !$('#mpov')) closeSheet(); });
 
 // bouton ± : le pavé numérique de l'iPhone n'a pas de touche « − »
 document.addEventListener('click', e => {
@@ -1973,7 +2013,7 @@ function objNew(pick = [], k = todayK()) {
     mp.innerHTML = `<input type="hidden" value=""><button type="button" class="mp-btn"><span></span></button>`; p.append(mp);
     $('input', mp).addEventListener('change', e => { other = e.target.value; $('[data-seg="oF"] [data-v="other"]', p).textContent = mLabel(other); hint('other'); });
     // roulette refermée sans choisir (Annuler, fond, glisser) : on revient à « Ce mois-ci »
-    const pickOther = () => { mpOpen(mp); const iv = setInterval(() => { if ($('#tpov')) return; clearInterval(iv); if (!other) { fsg.set('now'); hint('now'); } }, 150); };
+    const pickOther = () => { mpOpen(mp); const iv = setInterval(() => { if (tpovOpen()) return; clearInterval(iv); if (!other) { fsg.set('now'); hint('now'); } }, 150); };
     const fsg = bindSeg(p, 'oF', v => { if (v === 'other') { if (other) hint('other'); pickOther(); } else hint(v); });
     hint('now');
     setTimeout(() => (sugName ? m : n).focus({ preventScroll: true }), 320);
@@ -2172,7 +2212,7 @@ const TIPS = [
 ];
 function maybeTip() {
   let st; try { st = JSON.parse(localStorage.getItem(tipKey()) || 'null'); } catch { st = null; }
-  if (!st || !st.on || $('#guide') || $('#onb') || !$('#sheet').hidden || $('#tpov') || $('#mpov')) return;
+  if (!st || !st.on || $('#guide') || $('#onb') || !$('#sheet').hidden || tpovOpen() || $('#mpov')) return;
   const v = document.body.dataset.view, h = location.hash || '#/';
   const vis = s => { const el = $(s); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
   const t = TIPS.find(x => !st.done.includes(x.id) && x.view === v && (!x.ok || x.ok(h)) && vis(x.sel));
@@ -2761,6 +2801,7 @@ function accSheet(id, k = todayK(), opts = {}) {
   const when = k === todayK() ? "aujourd'hui" : `fin ${kLabel(k).toLowerCase()}`;
   openSheet(`<h2>${accDot(id)}${esc(a.n)}</h2>
     <div class="sub">${a.e ? 'Espèces' : 'Banque'} · solde ${esc(when)} <b class="${cls(bal)}">${esc(money(bal))}</b>${a.s ? ` · ajouté le ${esc(a.s.split('-').reverse().join('/'))}` : ''}</div>
+    <div class="list afix"><button type="button" class="row" id="aFix"><span class="in"><span class="tx"><b class="lnk">Mettre à jour le solde</b><span class="wrap">Indique le vrai montant d'aujourd'hui</span></span><span class="chev">${ICON.chevR}</span></span></button></div>
     <div class="sub">${segHtml('aF', [['vir', 'Virements'], ['all', 'Tout']], pref, 'mini half')}</div>
     <div class="stack" id="aHist">${histHtml(pref)}</div>
     <div class="secth">Un virement noté en dépense ?</div>
@@ -2774,7 +2815,51 @@ function accSheet(id, k = todayK(), opts = {}) {
       const op = S.months[mk]?.ops?.[oid]; if (op) opSheet({ k: mk, id: oid, op });
     });
     $('#aConv', p).addEventListener('click', () => convSheet(id, k, opts));
+    $('#aFix', p).addEventListener('click', () => fixSheet(id, k, opts));
     $('#aEdit', p)?.addEventListener('click', () => accEditSheet(id));
+  });
+}
+// mettre le solde d'aujourd'hui d'accord avec la banque (ou ce qu'on a vraiment en poche) :
+// l'écart devient une opération normale du jour (visible, modifiable, supprimable, ↶), dans aucun objectif ;
+// le point de départ et les mois passés ne bougent pas
+function fixSheet(id, k, opts) {
+  const a = S.profile.comptes?.[id]; if (!a) return;
+  const tk = todayK(), cur = accBalances(tk)[id] || 0, cash = !!a.e;
+  let neg = cur < 0;
+  openSheet(`<h2>${accDot(id)}Mettre à jour le solde</h2>
+    <p class="sub">${esc(a.n)} · dans l'appli aujourd'hui <b class="${cls(cur)}">${esc(money(cur))}</b></p>
+    <div class="form objf">
+      <label class="ofl"><span>${cash ? 'Ce que tu as vraiment' : 'Ce que dit ta banque'}</span><input id="fxV" type="text" inputmode="decimal" placeholder="${esc((Math.abs(cur) / 100).toFixed(2).replace('.', ','))}" aria-label="Vrai solde"></label>
+      ${cash ? '' : `<div class="ofl"><span>Le compte est</span>${segHtml('fxS', [['p', 'En positif'], ['n', 'À découvert']], neg ? 'n' : 'p', 'ofs')}</div>`}
+    </div>
+    <p class="hint fxh" id="fxH">Tape le montant pour voir la ligne qui sera ajoutée.</p>
+    <p class="hint">Un retrait ou un virement oublié ? Note-le plutôt comme tel : il ira sur le bon compte.</p>
+    <div class="btnrow"><button class="btn" id="fxB">Retour</button><button class="btn primary" id="fxOk" disabled>Ajouter la ligne</button></div>`, p => {
+    const inp = $('#fxV', p); eurIn(inp);
+    let gap = null;
+    const upd = () => {
+      const raw = parseAmount(inp.value);
+      if (raw == null || inp.value.trim() === '') { gap = null; $('#fxH', p).textContent = 'Tape le montant pour voir la ligne qui sera ajoutée.'; $('#fxOk', p).disabled = true; return; }
+      const real = raw < 0 ? raw : neg ? -raw : raw;
+      gap = real - cur;
+      const h = $('#fxH', p);
+      if (!gap) { h.innerHTML = `C'est déjà le bon solde.<br>Rien ne sera ajouté.`; $('#fxOk', p).disabled = false; $('#fxOk', p).textContent = 'Fermer'; return; }
+      const m = gap < 0 ? 'Dépenses oubliées' : 'Gains oubliés';
+      h.innerHTML = `Écart de <b class="${cls(gap)}">${esc(money(Math.abs(gap)))}</b>. Une ligne sera ajoutée aujourd'hui :<br><b>${esc(m)}</b>&nbsp;<b class="${cls(gap)}">${esc(signed(gap))}</b>`;
+      $('#fxOk', p).disabled = false; $('#fxOk', p).textContent = 'Ajouter la ligne';
+    };
+    inp.addEventListener('input', upd);
+    if (!cash) bindSeg(p, 'fxS', v => { neg = v === 'n'; upd(); });
+    setTimeout(() => inp.focus({ preventScroll: true }), 320);
+    $('#fxB', p).addEventListener('click', () => accSheet(id, k, opts));
+    $('#fxOk', p).addEventListener('click', () => {
+      if (gap == null) return;
+      if (!gap) { toast('Le solde était déjà le bon : rien ajouté.'); return accSheet(id, k, opts); }
+      const d = now(), oid = newId(), m = gap < 0 ? 'Dépenses oubliées' : 'Gains oubliés';
+      const op = { j: d.getDate(), m, v: gap, p: cash ? 'esp' : 'cb', a: id, t: hhmm(d), c: Date.now() };
+      store.mergeMonth(tk, { ops: { [oid]: op } }).then(() => toast(`Noté aujourd'hui : ${m} ${signed(gap)}`));
+      accSheet(id, k, opts);
+    });
   });
 }
 // retrouver une dépense (ou un gain) et en faire un virement vers (ou depuis) ce compte
@@ -4839,7 +4924,7 @@ function autoUpdate() {
   window.addEventListener('online', check);
   setInterval(check, 30 * 60000);   // appli laissée ouverte longtemps
   const calm = () => {
-    if (!$('#sheet').hidden || $('#tpov') || $('#mpov') || $('#guide')) return false;   // une fenêtre est ouverte
+    if (!$('#sheet').hidden || tpovOpen() || $('#mpov') || $('#guide')) return false;   // une fenêtre est ouverte
     if (S.pending) return false;                                                          // des opérations pas encore envoyées
     const a = document.activeElement; if (a && a.matches?.('input,textarea,select')) return false;
     if ([...document.querySelectorAll('#montant,#motif,#sq,#msum input')].some(i => i.value && i.value.trim())) return false;   // quelque chose est tapé

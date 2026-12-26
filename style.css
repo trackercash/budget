@@ -1255,3 +1255,13 @@ html{background-color:var(--bg)}
 }
 .homeview .amb .ambp{position:absolute;left:0;top:0;width:0;height:var(--ambS);visibility:hidden}
 .home.p0 .uph h2,.home.p0 .uph .upc-more,.home.p0 .upfull>.secth{transition:color .25s ease}
+
+/* fenêtres du bas : sur téléphone, le mouvement est joué par l'appli (même douceur partout, ouverture et fermeture) */
+@media (max-width:699px){ #sheet .panel,#tpov .panel{animation:none} }
+#sheet.closing,#tpov.closing{pointer-events:none}
+
+/* v1.41 : mettre à jour le solde */
+.afix{margin:2px 0 6px}
+.sbody>.afix,.sbody>.list{flex:none}
+.fxh{min-height:3.9em}
+.fxh b{font-weight:600;white-space:nowrap}
