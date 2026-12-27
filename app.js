@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.43';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.45';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -795,7 +795,7 @@ const RW_END = 'onscrollend' in window;
 function Wheel(opts) {
   // opts : items [{v, t}], value, loop, align ('c'|'r'|'l'), wide, label, onChange(v), onCenterTap(v)
   const items = opts.items, n = items.length, loop = !!opts.loop;
-  const reps = loop ? Math.max(3, Math.ceil(100 / n) | 1) : 1, mid = loop ? Math.floor(reps / 2) : 0;
+  const reps = loop ? Math.max(3, Math.ceil(180 / n) | 1) : 1, mid = loop ? Math.floor(reps / 2) : 0;
   const el = document.createElement('div');
   el.className = 'rw-c' + (opts.align === 'r' ? ' r' : opts.align === 'l' ? ' l' : '') + (opts.wide ? ' wide' : '');
   el.tabIndex = 0; el.setAttribute('role', 'listbox'); el.setAttribute('aria-label', opts.label || '');
@@ -828,10 +828,15 @@ function Wheel(opts) {
       painted.push(r);
     }
   };
+  // retour au milieu de la liste répétée : seulement près d'un bout, et caché derrière une image simple
+  // (les lignes d'arrivée n'ont leur relief qu'une ou deux images plus tard : sans elle, la roulette clignote)
   const recenter = () => {
-    if (!loop || touching) return;
+    if (!loop || touching || el.classList.contains('frz')) return;
     const p = pos();
-    if (Math.floor(p / n) !== mid) { el.scrollTop = (mid * n + kOf(p)) * IH; if (!RW_NATIVE) paint(); }
+    if (Math.min(p, rows.length - 1 - p) >= 60 || Math.floor(p / n) === mid) return;
+    const to = mid * n + kOf(p);
+    if (!RW_NATIVE) { el.scrollTop = to * IH; paint(); return; }
+    unhold(); hold(to * IH); el.scrollTop = to * IH; tilt(to); release();
   };
   const tick = () => {
     raf = 0; tilt(pos());
@@ -872,28 +877,36 @@ function Wheel(opts) {
     for (const r of frozen) { r.style.removeProperty('transform'); r.style.removeProperty('opacity'); r.style.removeProperty('visibility'); }
     frozen = [];
   };
-  const freeze = on => {
-    if (!on && RW_NATIVE && frozen.length && el.classList.contains('frz')) {
-      // vraie roulette rendue derrière l'image simple, qu'on retire seulement une fois les animations appliquées
-      el.classList.remove('frz');
-      const anims = el.getAnimations ? el.getAnimations({ subtree: true }) : [];
-      let n = 0, t0 = performance.now();
-      const ready = () => anims.every(a => a.playState === 'running' && a.currentTime !== null);
-      const step = () => { thaw = 0; if (ready()) n++; if (n >= 2 || performance.now() - t0 > 400) return unhold(); thaw = requestAnimationFrame(step); };
-      thaw = requestAnimationFrame(step);
-      const now = () => { el.removeEventListener('scroll', now); el.removeEventListener('pointerdown', now); el.removeEventListener('touchstart', now); unhold(); };
-      el.addEventListener('scroll', now, { passive: true, once: true }); el.addEventListener('pointerdown', now, { passive: true, once: true }); el.addEventListener('touchstart', now, { passive: true, once: true });
-      return;
-    }
-    unhold();
-    if (!on) { el.classList.remove('frz'); if (!RW_NATIVE) paint(); return; }
-    const H = el.clientHeight, pad = parseFloat(getComputedStyle(el).paddingTop) || 3 * IH, st = el.scrollTop, c = Math.round(st / IH);
+  // les lignes visibles quand la liste est défilée à « st », dessinées sans attendre le navigateur
+  const hold = st => {
+    const H = el.clientHeight, pad = parseFloat(getComputedStyle(el).paddingTop) || 3 * IH, c = Math.round(st / IH);
     for (let j = Math.max(0, c - 5); j <= Math.min(rows.length - 1, c + 5); j++) {
       const p = Math.max(0, Math.min(1, (st + H - (pad + j * IH)) / (H + IH))), q = Math.abs(1 - 2 * p), r = rows[j];
       const ang = (-62 + 124 * p) * Math.PI / 180, k = 420 / (420 + 70 * q);
       r.style.setProperty('transform', `scale(${k.toFixed(4)},${(k * Math.cos(ang)).toFixed(4)})`, 'important');
       r.style.setProperty('opacity', (.1 + .9 * (1 - q)).toFixed(3), 'important'); r.style.setProperty('visibility', 'visible', 'important'); frozen.push(r);
     }
+  };
+  // l'image simple n'est retirée qu'une fois les animations de la vraie roulette appliquées
+  const release = () => {
+    const anims = el.getAnimations ? el.getAnimations({ subtree: true }) : [];
+    let n = 0, t0 = performance.now();
+    const ready = () => anims.every(a => a.playState === 'running' && a.currentTime !== null);
+    const step = () => { thaw = 0; if (ready()) n++; if (n >= 2 || performance.now() - t0 > 400) return unhold(); thaw = requestAnimationFrame(step); };
+    thaw = requestAnimationFrame(step);
+  };
+  const freeze = on => {
+    if (!on && RW_NATIVE && frozen.length && el.classList.contains('frz')) {
+      // vraie roulette rendue derrière l'image simple
+      el.classList.remove('frz');
+      release();
+      const now = () => { el.removeEventListener('scroll', now); el.removeEventListener('pointerdown', now); el.removeEventListener('touchstart', now); unhold(); };
+      el.addEventListener('scroll', now, { passive: true, once: true }); el.addEventListener('pointerdown', now, { passive: true, once: true }); el.addEventListener('touchstart', now, { passive: true, once: true });
+      return;
+    }
+    unhold();
+    if (!on) { el.classList.remove('frz'); if (!RW_NATIVE) paint(); return; }
+    hold(el.scrollTop);
     el.classList.add('frz');
   };
   return { el, get: value, set, mount, freeze };
@@ -917,11 +930,12 @@ const sheetCalm = on => document.documentElement.classList.toggle('shmov', on);
 function sheetIn(pn, done) {
   if (!phoneSheet()) { done?.(); return; }
   const calm = !!pn.closest('#tpov');
+  pn.classList.add('rise');   // l'iPhone ne dessine une zone qui défile qu'une fois à l'écran : figées, elles montent déjà dessinées
   pn.style.transition = 'none'; pn.style.transform = SHEET_OFF;
   void pn.offsetHeight;
   if (calm) sheetCalm(true);
   pn.style.transition = `transform ${SHEET_IN}ms ${SHEET_IN_E}`; pn.style.transform = 'translateY(0)';
-  const end = () => { if (!pn.__end) return; clearTimeout(pn.__end); pn.__end = 0; pn.style.transition = ''; pn.style.transform = ''; if (calm) sheetCalm(false); done?.(); };
+  const end = () => { if (!pn.__end) return; clearTimeout(pn.__end); pn.__end = 0; pn.classList.remove('rise'); pn.style.transition = ''; pn.style.transform = ''; if (calm) sheetCalm(false); done?.(); };
   pn.__end = setTimeout(end, SHEET_IN + 60); pn.addEventListener('transitionend', end, { once: true });
 }
 // la fenêtre redescend depuis là où elle est ; pendant ce temps elle ne reçoit plus aucun toucher
@@ -4992,7 +5006,14 @@ function viewSettings(app, arg) {
     $('#spDep').innerHTML = spDepHtml(); bindDep();
   }
   drawAcc();
-  if (arg === 'comptes') setTimeout(() => ($('.tipin') || $('#accCard'))?.scrollIntoView({ block: 'start' }), 30);
+  if (arg === 'comptes') {
+    // la liste des comptes est entière à l'écran : rien ne bouge ; sinon la page s'ouvre juste assez bas, sans passer par le haut
+    window.scrollTo(0, 0);
+    const card = $('#accCard').getBoundingClientRect(), first = ($('.tipin', app) || $('#accCard').previousElementSibling).getBoundingClientRect();
+    const top = parseFloat(getComputedStyle($('.top', app)).paddingTop) || 14, dock = isDesk() ? 0 : ($('#tabs')?.getBoundingClientRect().height || 0) + 40;
+    const y = Math.min(card.bottom - (window.innerHeight - dock), first.top - top);
+    if (y > 0) { window.scrollTo(0, y); S.keepScroll = true; }
+  }
   return () => drawAcc();
 }
 function spDepHtml() {
@@ -5007,9 +5028,12 @@ function viewDepart(app) {
   const lines = () => HAS ? accList().filter(a => !addK(a)).map(a => ({ id: a.id, n: a.n, sub: a.e ? 'Espèces' : 'Banque', dot: accDot(a.id), v: a.v || 0 }))
     : [{ id: 'cb', n: 'Compte', sub: 'Carte, virements', dot: '', v: S.profile.soldeCpt || 0 }].concat([{ id: 'esp', n: 'Espèces', sub: 'Argent liquide', dot: '', v: S.profile.soldeEsp || 0 }]);
   const cents = v => esc((v / 100).toFixed(2).replace('.', ','));
-  let leave = null;
+  let leave = null, shown = '';
+  const frame = () => JSON.stringify([S.online, S.profile.debut, lines().map(x => [x.id, x.n, x.sub, x.dot])]);
+  // ce qui est écrit dans les cases est-il déjà ce qui est enregistré ?
+  const upToDate = () => shown === frame() && lines().every(x => { const i = $(`.depart [data-dep="${x.id}"]`, app); return i && (i.value.trim() === '' ? 0 : parseAmount(i.value)) === x.v; });
   const draw = () => {
-    const k = S.profile.debut || '2027-01';
+    const k = S.profile.debut || '2027-01'; shown = frame();
     app.innerHTML = `<div data-view="depart" class="scr settings depart">
       <header class="top big"><div class="tt"><a href="#/reglages" class="back">${ICON.chevR}<span>Réglages</span></a><h1 class="large">Point de départ</h1></div><div class="acts"><span class="syncslot"></span></div></header>
       ${banner()}
@@ -5051,7 +5075,7 @@ function viewDepart(app) {
     total();
   };
   draw();
-  return () => { if (!document.activeElement?.closest?.('.depart')) draw(); };
+  return () => { if (!document.activeElement?.closest?.('.depart') && !upToDate()) draw(); };
 }
 // exemple : une phrase par ligne ; la police se réduit un peu pour tenir, et sur un écran trop étroit on ne coupe qu'après une virgule
 function fitEx() {

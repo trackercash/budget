@@ -1265,6 +1265,7 @@ html{background-color:var(--bg)}
 }
 .rw-c.frz{overflow:hidden;scroll-snap-type:none}
 .rw-c.frz .rw-i{animation:none!important;visibility:hidden;backface-visibility:visible}
+#sheet .panel.rise .sbody,#sheet .panel.rise .seg.accs,#sheet .panel.rise .seg.pills{overflow:hidden!important;-webkit-overflow-scrolling:auto}
 html.shmov #sheet .panel,html.shmov #sheet .sbody,html.shmov #sheet .seg.accs{overflow:hidden!important}
 #sheet.closing,#tpov.closing{pointer-events:none}
 
