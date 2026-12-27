@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.42';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.43';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -866,17 +866,33 @@ function Wheel(opts) {
   };
   const mount = () => { IH = rows[0].offsetHeight || 40; set(opts.value, false); };
   // pendant que la fenêtre bouge : une image simple de la roulette (mêmes tailles, sans défilement ni relief)
-  let frozen = [];
-  const freeze = on => {
-    for (const r of frozen) { r.style.transform = ''; r.style.opacity = ''; r.style.visibility = ''; }
+  let frozen = [], thaw = 0;
+  const unhold = () => {
+    if (thaw) { cancelAnimationFrame(thaw); thaw = 0; }
+    for (const r of frozen) { r.style.removeProperty('transform'); r.style.removeProperty('opacity'); r.style.removeProperty('visibility'); }
     frozen = [];
+  };
+  const freeze = on => {
+    if (!on && RW_NATIVE && frozen.length && el.classList.contains('frz')) {
+      // vraie roulette rendue derrière l'image simple, qu'on retire seulement une fois les animations appliquées
+      el.classList.remove('frz');
+      const anims = el.getAnimations ? el.getAnimations({ subtree: true }) : [];
+      let n = 0, t0 = performance.now();
+      const ready = () => anims.every(a => a.playState === 'running' && a.currentTime !== null);
+      const step = () => { thaw = 0; if (ready()) n++; if (n >= 2 || performance.now() - t0 > 400) return unhold(); thaw = requestAnimationFrame(step); };
+      thaw = requestAnimationFrame(step);
+      const now = () => { el.removeEventListener('scroll', now); el.removeEventListener('pointerdown', now); el.removeEventListener('touchstart', now); unhold(); };
+      el.addEventListener('scroll', now, { passive: true, once: true }); el.addEventListener('pointerdown', now, { passive: true, once: true }); el.addEventListener('touchstart', now, { passive: true, once: true });
+      return;
+    }
+    unhold();
     if (!on) { el.classList.remove('frz'); if (!RW_NATIVE) paint(); return; }
     const H = el.clientHeight, pad = parseFloat(getComputedStyle(el).paddingTop) || 3 * IH, st = el.scrollTop, c = Math.round(st / IH);
     for (let j = Math.max(0, c - 5); j <= Math.min(rows.length - 1, c + 5); j++) {
       const p = Math.max(0, Math.min(1, (st + H - (pad + j * IH)) / (H + IH))), q = Math.abs(1 - 2 * p), r = rows[j];
       const ang = (-62 + 124 * p) * Math.PI / 180, k = 420 / (420 + 70 * q);
-      r.style.transform = `scale(${k.toFixed(4)},${(k * Math.cos(ang)).toFixed(4)})`;
-      r.style.opacity = (.1 + .9 * (1 - q)).toFixed(3); r.style.visibility = 'visible'; frozen.push(r);
+      r.style.setProperty('transform', `scale(${k.toFixed(4)},${(k * Math.cos(ang)).toFixed(4)})`, 'important');
+      r.style.setProperty('opacity', (.1 + .9 * (1 - q)).toFixed(3), 'important'); r.style.setProperty('visibility', 'visible', 'important'); frozen.push(r);
     }
     el.classList.add('frz');
   };
@@ -1317,7 +1333,7 @@ function animNums(fresh, root) {
     const t0 = performance.now(), D = root ? 1100 : 350, minus = m[1] === '−' ? '−' : '-';
     const nfd = numFmt(dec);
     const fmt = v => { const a = nfd.format(Math.abs(v)); const sg = v < 0 ? minus : (m[1] === '+' && v > 0 ? '+' : ''); return txt.slice(0, m.index) + (sg ? sg + (m[0].charAt(1) === ' ' ? ' ' : '') : '') + a + txt.slice(m.index + m[0].length); };
-    el.__anim = true;
+    el.__anim = true; el.textContent = fmt(from);
     const step = now2 => {
       if (!el.isConnected) return;
       const k = Math.min(1, (now2 - t0) / D), e = 1 - Math.pow(1 - k, root ? 4 : 3);
@@ -1589,7 +1605,7 @@ function route() {
   const h = location.hash.replace(/^#\/?/, '');
   const [view, arg] = h.split('/');
   const app = $('#app');
-  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch, depart: viewDepart, notifications: viewNotifs, cumul: viewCumul, outils: viewTools };
+  const views = { '': viewHome, tableau: viewTable, recurrents: viewRecurrents, recap: viewRecap, reglages: viewSettings, recherche: viewSearch, depart: viewDepart, guide: viewGuide, notifications: viewNotifs, cumul: viewCumul, outils: viewTools };
   const fn = views[view] || viewHome;
   document.body.dataset.view = views[view] ? view || 'home' : 'home';
   if (current.view === view && app.__nav && $('[data-view]', app)) {   // même page (ex. récap) : on change juste ce qui doit changer
@@ -1611,13 +1627,14 @@ function route() {
     put(); requestAnimationFrame(put); setTimeout(put, 120);
   } else if (!S.keepScroll) window.scrollTo(0, 0);
   S.keepScroll = false;
-  renderTabs(view === 'depart' || view === 'cumul' ? 'reglages' : views[view] ? view : '');
+  renderTabs(view === 'depart' || view === 'cumul' || view === 'guide' ? 'reglages' : views[view] ? view : '');
   refreshBell();
   refreshSync(); refreshHist();
   setTimeout(maybeGuide, 600);
 }
 function onData() {
   if (!S.ready) return;
+  clearTimeout(onData.tp); onData.tp = setTimeout(() => maybeTip(), 1600);
   ensureBase();
   setTimeout(maybeOnboard, 0);
   if (current.view === null || current.view === 'login' || !$('#app [data-view]')) route();
@@ -2232,53 +2249,593 @@ document.addEventListener('click', e => { if (e.target.closest('[data-gorec]')) 
 
 /* ---------- v1.35 : guide allégé pour les nouveaux comptes ----------
    une seule bulle au début, puis une petite bulle par page, la première fois qu'on l'ouvre (une seule fois chacune) */
-const tipKey = () => `budget-tips:${S.user?.uid || 'local'}`;
+/* ---------- v1.43 : guide rapide au bon moment + guide détaillé ----------
+   Guide rapide : une seule bulle à la fois, la première fois qu'on arrive au bon endroit, ou au bon moment
+   (après quelques opérations, après une première modification…). Toucher n'importe où ferme.
+   « En savoir plus » ouvre la bonne fiche du guide détaillé (Réglages › Guide de l'appli).
+   TIPS_FOR : 'tous' = les comptes déjà utilisés les voient aussi une fois ; 'nouveaux' = seulement les nouveaux comptes. */
+const TIPS_FOR = 'tous';
+const tipKey = () => `budget-tips2:${S.user?.uid || 'local'}`;
 const hasOps = () => Object.values(S.months).some(mo => Object.keys(mo.ops || {}).length);
+const opsCount = () => Object.values(S.months).reduce((n, mo) => n + Object.keys(mo.ops || {}).length, 0);
+const onHomePage = i => { const pg = $('#pager'); if (!pg) return false; if (isDesk()) return true; return Math.round(pg.scrollLeft / (pg.clientWidth || 1)) === i; };
 const TIPS = [
-  { id: 'home', view: 'home', sel: '#barForm', anchor: '#entry .okrow', text: 'Note ta première dépense : le montant, le motif, puis touche Ajouter.' },
-  { id: 'home2', view: 'home', sel: '#dots', ok: () => hasOps() && !document.activeElement?.matches?.('input, textarea'), text: 'Glisse vers la gauche pour tes paiements à venir, vers la droite pour tes repères du mois et tes comptes.' },
-  { id: 'tableau', view: 'tableau', sel: '#mt', text: 'Ton mois, jour par jour. Touche une ligne pour la modifier. Glisse le nom du mois pour en changer.' },
-  { id: 'recap', view: 'recap', sel: '#rseg', text: "Le bilan de ton mois ou de ton année : ce que tu as dépensé, gagné, et ce qu'il te reste." },
-  { id: 'recurrents', view: 'recurrents', sel: '#recNew', text: 'Loyer, abonnements, salaire : note-les ici une seule fois. Ils s\'ajoutent tout seuls à tes mois.' },
-  { id: 'outils', view: 'outils', sel: '[data-view="outils"] .list', ok: h => h === '#/outils', text: 'Regarde où part ton argent, fixe-toi un maximum par mois, ou teste une idée avant de te lancer.' },
-  { id: 'reglages', view: 'reglages', sel: '#accCard', text: 'Tes comptes : touche-en un pour voir son historique, ou ajoute un livret, un coffre…' }
+  { id: 'home', view: 'home', sel: '#barForm', anchor: '#entry .okrow', ok: (h, st) => !hasOps() || st.replay, more: ['noter', 0], text: 'Note ta première dépense : tape le montant et le motif, puis touche Ajouter.' },
+  { id: 'choix', view: 'home', sel: '#knobs', ok: (h, st) => (opsCount() >= 1 || st.replay) && onHomePage(window.__homeIdx || 1), more: ['noter', 1], text: 'Type, date, compte : touche un bouton pour voir tous les choix, ou reste appuyé et glisse pour aller plus vite.' },
+  { id: 'pages', view: 'home', sel: '#dots', fit: 1, ok: (h, st) => (opsCount() >= 2 || st.replay) && onHomePage(window.__homeIdx || 1), text: 'Glisse vers la droite pour tes paiements à venir, vers la gauche pour tes repères du mois et tes comptes.' },
+  { id: 'prevu', view: 'home', sel: '#entry .okrow', ok: (h, st) => (opsCount() >= 3 || st.replay) && onHomePage(window.__homeIdx || 1), more: ['noter', 2], text: "Pas encore payé ? Coche Prévu : il reste en jaune et ne compte pas tant que tu ne l'as pas confirmé. L'étoile le garde en haut de À venir." },
+  { id: 'avenir', view: 'home', sel: '#upPage .uph', ok: () => onHomePage(0), more: ['avenir', 0], text: 'Ce qui va passer : tes récurrents et tes paiements prévus, mois par mois. Touche une ligne pour la confirmer ou la modifier.' },
+  { id: 'reperes', view: 'home', sel: '#infoPage .chartcard', ok: () => onHomePage((window.__homeIdx || 1) + 1), text: 'Tes repères du mois : comparés au mois dernier, avec ce qu\'il reste à payer. Touche un jour du graphique pour voir ses montants.' },
+  { id: 'tableau', view: 'tableau', sel: '#mt', more: ['tableau', 0], text: 'Ton mois, jour par jour. Touche une ligne pour la modifier. Glisse le nom du mois pour en changer, ou touche-le pour choisir.' },
+  { id: 'recap', view: 'recap', sel: '#rseg', more: ['recap', 0], text: "Le bilan de ton mois ou de ton année : ce que tu as dépensé, gagné, et ce qu'il te reste." },
+  { id: 'recurrents', view: 'recurrents', sel: '#recNew', more: ['recurrents', 0], text: 'Loyer, abonnements, salaire : note-les ici une seule fois. Ils s\'ajoutent tout seuls à tes mois.' },
+  { id: 'outils', view: 'outils', sel: '[data-view="outils"] .list', ok: h => h === '#/outils', more: ['outils', 0], text: 'Regarde où part ton argent, fixe-toi un maximum par mois, ou teste une idée avant de te lancer.' },
+  { id: 'reglages', view: 'reglages', inline: 1, more: ['comptes', 0], text: 'Touche un compte pour voir son historique ou mettre à jour son solde. Le guide complet est plus bas.' },
+  { id: 'annuler', view: '*', sel: 'header.top .hist [data-h="-1"]', ok: () => { const b = [...$$('header.top .hist [data-h="-1"]')].pop(); return b && !b.disabled; }, more: ['noter', 3], text: 'Une erreur ? Cette flèche annule ta dernière action. Celle d\'à côté la refait.' }
 ];
+let tipStill = 0, tipFinger = 0;   // dernier mouvement de page, doigt posé
+for (const [ev, v] of [['touchstart', 1], ['touchend', 0], ['touchcancel', 0]]) document.addEventListener(ev, e => { tipFinger = v || e.touches.length; tipStill = performance.now(); }, { capture: true, passive: true });
+let tipRest = '';   // une seule bulle par visite de page
+function tipState() { try { return JSON.parse(localStorage.getItem(tipKey()) || 'null'); } catch { return null; } }
 function maybeTip() {
-  let st; try { st = JSON.parse(localStorage.getItem(tipKey()) || 'null'); } catch { st = null; }
+  const st = tipState();
   if (!st || !st.on || $('#guide') || $('#onb') || !$('#sheet').hidden || tpovOpen() || $('#mpov')) return;
-  const v = document.body.dataset.view, h = location.hash || '#/';
-  const vis = s => { const el = $(s); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
-  const t = TIPS.find(x => !st.done.includes(x.id) && x.view === v && (!x.ok || x.ok(h)) && vis(x.sel));
+  const ae = document.activeElement; if (ae?.matches?.('input, textarea') && (!FINE() || ae.value)) return;   // on ne cache pas ce qu'on est en train de taper
+  if (!$('#toast')?.hidden && $('#toast button')) { clearTimeout(maybeTip.r); maybeTip.r = setTimeout(maybeTip, 1200); return; }   // on laisse « Annuler » du message en bas
+  if (document.body.classList.contains('enter')) { clearTimeout(maybeTip.r); maybeTip.r = setTimeout(maybeTip, 350); return; }   // la page finit d'arriver
+  if (tipFinger || performance.now() - tipStill < 450) { clearTimeout(maybeTip.r); maybeTip.r = setTimeout(maybeTip, 500); return; }   // la page bouge encore : on attend qu'elle soit posée
+  if (normHash(location.hash) !== NAVS.prev) return;   // on est déjà en train de partir vers une autre page
+  const v = document.body.dataset.view, h = location.hash || '#/', here = v + '|' + h + '|' + ($('#pager') ? Math.round($('#pager').scrollLeft / ($('#pager').clientWidth || 1)) : '');
+  if (tipRest === here) return;
+  const tb = $('#tabs')?.getBoundingClientRect(), floor = !isDesk() && tb?.height ? tb.top + 2 : window.innerHeight;
+  const vis = s => { const el = [...$$(s)].pop(); if (!el) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left > -4 && r.right < window.innerWidth + 4 && r.top > 0 && r.bottom < floor; };   // la cible entière doit être visible, au-dessus du menu du bas
+  const t = TIPS.find(x => !x.inline && !st.done.includes(x.id) && (x.view === v || x.view === '*') && (!x.ok || x.ok(h, st)) && vis(x.sel));
   if (!t) return;
-  tipShow(t, () => {
-    st.done.push(t.id); if (TIPS.every(x => st.done.includes(x.id))) st.on = 0;
-    localStorage.setItem(tipKey(), JSON.stringify(st)); setTimeout(maybeTip, 500);
-  });
+  tipRest = here; const from = NAVS.prev;
+  tipShow(t, from, () => tipDone(t.id));
 }
-function tipShow(t, done) {
-  const g = document.createElement('div'); g.id = 'guide'; g.className = 'tip wait';
-  g.innerHTML = `<div class="hole"></div><div class="bub" role="dialog" aria-live="polite"><p class="gt"></p><div class="gb"><button type="button" class="next">OK</button></div></div>`;
+function tipDone(id) {
+  const s = tipState(); if (!s) return; if (!s.done.includes(id)) s.done.push(id);
+  if (TIPS.every(x => s.done.includes(x.id))) { s.on = 0; delete s.replay; }
+  localStorage.setItem(tipKey(), JSON.stringify(s));
+}
+/* conseil posé dans la page (Réglages) : il fait partie de la page et défile avec elle, donc rien à encadrer ni à placer */
+function tipInline(id) {
+  const st = tipState(), t = TIPS.find(x => x.id === id);
+  if (!st || !st.on || st.done.includes(id)) return '';
+  return `<div class="tipin" data-tip="${id}"><div class="tipin-c">${ICON.info}<div><p>${esc(t.text)}</p><div class="tipin-b"><button type="button" data-ti="more">En savoir plus</button><button type="button" data-ti="ok">OK</button></div></div></div></div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-ti]'); if (!b) return;
+  const el = b.closest('.tipin'), id = el.dataset.tip; tipDone(id);
+  if (b.dataset.ti === 'more') { const m = TIPS.find(x => x.id === id).more; el.remove(); return guideGo(m[0], m[1]); }
+  el.classList.add('out'); setTimeout(() => el.remove(), 520);   // il se replie en douceur
+});
+function tipShow(t, from, done) {
+  const g = document.createElement('div'); g.id = 'guide'; g.className = 'tip tip2 wait';
+  const more = t.more && GCH.find(c => c.id === t.more[0]);
+  g.innerHTML = `<div class="hole"></div><div class="bub" role="dialog" aria-live="polite"><p class="gt"></p><div class="gb">${more ? '<button type="button" class="gmore">En savoir plus</button>' : ''}<button type="button" class="next">OK</button></div></div>`;
   $('.gt', g).textContent = t.text;
   document.body.append(g);
   const place = () => {
-    const el = $(t.sel), hole = $('.hole', g), bub = $('.bub', g);
-    if (!el) { hole.style.cssText = 'opacity:0'; bub.style.cssText = 'left:16px;right:16px;top:30%'; return; }
-    const r = el.getBoundingClientRect(), pad = 6;
-    hole.style.cssText = `left:${r.left - pad}px;top:${r.top - pad}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px`;
-    const bh = bub.offsetHeight, vh = window.innerHeight, w = Math.min(340, window.innerWidth - 32);
+    const el = [...$$(t.sel)].pop(), hole = $('.hole', g), bub = $('.bub', g);
+    if (!el || normHash(location.hash) !== from) return drop();   // la page a changé : la bulle n'a plus de sens ici
+    let r = el.getBoundingClientRect();
+    if (t.fit) {   // la cible prend toute la largeur : on entoure seulement ce qu'elle contient
+      const k = [...el.children].map(x => x.getBoundingClientRect()).filter(x => x.width);
+      if (k.length) { const L = Math.min(...k.map(x => x.left)) - 8, R = Math.max(...k.map(x => x.right)) + 8, T = Math.min(...k.map(x => x.top)), B = Math.max(...k.map(x => x.bottom)); r = { left: L, right: R, top: T, bottom: B, width: R - L, height: B - T }; }
+    }
+    const pad = r.width < 60 ? 8 : 6, rad = r.width < 60 || t.fit ? Math.max(t.fit ? 0 : r.width, r.height) / 2 + pad : 18;
+    const hl = Math.max(7, r.left - pad), hr = Math.min(window.innerWidth - 7, r.right + pad);   // l'anneau reste entier dans l'écran
+    hole.style.cssText = `left:${hl}px;top:${r.top - pad}px;width:${hr - hl}px;height:${r.height + pad * 2}px;border-radius:${rad}px`;
+    const vh = window.innerHeight, w = Math.min(340, window.innerWidth - 32);
+    bub.style.width = w + 'px'; const bh = bub.offsetHeight;   // largeur d'abord : la hauteur dépend du nombre de lignes
     const left = Math.max(16, Math.min(window.innerWidth - w - 16, r.left + r.width / 2 - w / 2));
-    const an = (t.anchor && $(t.anchor) || el).getBoundingClientRect();
-    let top = an.bottom + 14;
-    if (top + bh > vh - 16) top = Math.max(16, r.top - bh - 14);
+    const an = (t.anchor && $(t.anchor))?.getBoundingClientRect() || r;
+    let top = an.bottom + pad + 14, below = true;
+    if (top + bh > vh - 16) { top = Math.max(16, r.top - pad - bh - 14); below = false; }
     if (top + bh > vh - 16 || (top < r.bottom && top + bh > r.top)) top = Math.max(16, Math.min(vh - bh - 16, r.top + 20));
     bub.style.cssText = `left:${left}px;top:${top}px;width:${w}px`;
+    bub.classList.toggle('up', !below);
   };
-  let gone = false;
-  const end = () => { if (gone) return; gone = true; g.classList.add('out'); window.removeEventListener('resize', place); setTimeout(() => { g.remove(); done(); }, 220); };
-  g.addEventListener('click', end);   // OK, ou toucher n'importe où
+  let gone = false; const t0 = performance.now();
+  // page quittée : la bulle part tout de suite et reviendra à la prochaine visite (elle n'est pas comptée comme lue)
+  function drop() { if (gone) return; gone = true; window.removeEventListener('resize', place); window.removeEventListener('hashchange', drop); g.remove(); tipRest = ''; }
+  window.addEventListener('hashchange', drop);
+  const end = go => {
+    if (gone) return; gone = true; g.classList.add('out'); window.removeEventListener('resize', place); window.removeEventListener('hashchange', drop);
+    setTimeout(() => { g.remove(); done(); if (go) guideGo(go[0], go[1]); }, 260);
+  };
+  g.addEventListener('click', e => {
+    e.stopPropagation();
+    if (performance.now() - t0 < 600 && !e.target.closest('.bub')) {   // le doigt visait un bouton quand la bulle est arrivée : on laisse passer ce toucher
+      drop(); const b = document.elementFromPoint(e.clientX, e.clientY)?.closest('a, button, label, input'); if (b) { b.click(); if (b.matches('input')) b.focus(); } return;
+    }
+    end(e.target.closest('.gmore') ? t.more : null);   // OK, ou toucher n'importe où
+  });
   window.addEventListener('resize', place);
-  requestAnimationFrame(() => { place(); requestAnimationFrame(() => g.classList.remove('wait')); });
+  // la page ne glisse pas sous la bulle ; si la cible bouge quand même (élan, bord de l'écran…), l'anneau la suit
+  g.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  g.addEventListener('wheel', e => e.preventDefault(), { passive: false });
+  let last = '';
+  const follow = () => {
+    if (gone) return;
+    const el = [...$$(t.sel)].pop(); if (!el) return drop();
+    const r = el.getBoundingClientRect(), k = [r.left, r.top, r.width, r.height].map(Math.round).join();
+    if (last && k !== last) { if (r.bottom < 60 || r.top > window.innerHeight - 60) return drop(); place(); }
+    last = k; requestAnimationFrame(follow);
+  };
+  requestAnimationFrame(() => { place(); follow(); requestAnimationFrame(() => g.classList.remove('wait')); });
 }
+// la page d'accueil change en glissant : une bulle peut attendre la page où elle a du sens
+document.addEventListener('scroll', e => { tipStill = performance.now(); if (e.target?.id === 'pager' || e.target === document) { clearTimeout(maybeTip.t); maybeTip.t = setTimeout(maybeTip, 700); } }, true);
+function tipsReplay() {
+  localStorage.setItem(tipKey(), JSON.stringify({ on: 1, done: [], replay: 1 })); tipRest = '';
+  toast('Les bulles vont revenir, une à la fois, sur chaque page.');
+}
+
+/* ---------- guide détaillé ---------- */
+const GCH = [
+  { id: 'noter', t: 'Noter une opération', s: 'Montant, motif, type, date et compte', c: '#007AFF', i: 'plus', cards: [
+    { demo: 'saisie', h: 'Le montant et le motif', p: 'Sur la page du milieu de l\'accueil, tape le montant puis le motif, et touche Ajouter. C\'est noté, même sans réseau.', go: '#/' },
+    { demo: 'choix', h: 'Type, date et compte', p: 'Touche Type pour choisir Dépense, Gain, Virement, Retrait ou Dépôt. Pour aller plus vite, reste appuyé sur le bouton, glisse, et relâche sur ton choix. Pareil pour la date et le compte.', go: '#/' },
+    { demo: 'prevu', h: 'Prévu et épinglé', p: 'Pas encore payé ? Touche Prévu avant Ajouter : la ligne va dans À venir avec un point jaune, et ne compte pas tant que tu ne l\'as pas confirmée. Épingler la garde tout en haut de la liste.', go: '#/' },
+    { demo: 'annuler', h: 'Modifier ou annuler', p: 'Dans le tableau, touche une ligne pour la modifier ou la supprimer. Une erreur ? La flèche en haut annule ta dernière action.', go: '#/tableau' }
+  ] },
+  { id: 'tableau', t: 'Le tableau', s: 'Vues, mois, totaux et recherche', c: '#FF9500', i: 'table', cards: [
+    { demo: 'vues', h: 'Liste ou Tableau', p: 'Liste montre seulement les jours où il s\'est passé quelque chose. Tableau montre tous les jours, un par ligne. Touche le bouton en haut pour passer de l\'un à l\'autre.', go: '#/tableau' },
+    { demo: 'mois', h: 'Changer de mois', p: 'Glisse le nom du mois vers la gauche pour le suivant, vers la droite pour le précédent. Touche-le pour choisir dans la roulette. « Aujourd\'hui » te ramène au jour même.', go: '#/tableau' },
+    { demo: 'suite', h: 'Une journée bien remplie', p: 'Dans la vue Tableau, une pastille bleue indique combien d\'opérations sont cachées. Glisse la ligne du jour vers la gauche pour les voir, ou touche la pastille.', go: '#/tableau' },
+    { demo: 'bas', h: 'Les totaux, toujours en bas', p: 'Touche-les pour voir le détail entre espèces et compte. Au-dessus, le prévisionnel montre ce qu\'il te restera à la fin du mois, avec ou sans tes paiements prévus.', go: '#/tableau' },
+    { demo: 'cherche', h: 'Retrouver une opération', p: 'Touche la loupe et tape un motif, un montant ou une date. Tu peux chercher dans un mois, une année ou partout.', go: '#/recherche' }
+  ] },
+  { id: 'avenir', t: 'À venir et prévus', s: 'Ce qui va passer, confirmer un paiement', c: '#FF2D55', i: 'clock', cards: [
+    { demo: 'avlist', h: 'La page À venir', p: 'Depuis l\'accueil, glisse vers la droite. Tu y trouves tout ce qui va passer, mois par mois. Touche l\'étoile d\'une ligne pour la garder en haut.', go: '#/@up' },
+    { demo: 'confirmer', h: 'Confirmer un prévu', p: 'Quand le paiement a eu lieu, touche sa ligne puis « C\'est arrivé ». Il compte alors dans tes totaux et quitte la liste.', go: '#/@up' },
+    { demo: 'cloche', h: 'Un prévu oublié ?', p: 'Si sa date est passée, il t\'attend dans la cloche, en haut de l\'accueil. Dis s\'il est passé, change sa date ou supprime-le.', go: '#/notifications' }
+  ] },
+  { id: 'recurrents', t: 'Les récurrents', s: 'Loyer, abonnements, salaire, fréquence', c: '#5856D6', i: 'repeat', cards: [
+    { demo: 'recnew', h: 'Noter une seule fois', p: 'Loyer, abonnement, salaire : touche le + et remplis le motif, le montant et le jour. Il s\'ajoute tout seul à tes mois, et compte à partir de son jour de passage.', go: '#/recurrents' },
+    { demo: 'freq', h: 'La fréquence', p: 'Tous les mois, tous les 3 mois, tous les ans : fais tourner les roulettes pour choisir.', go: '#/recurrents' },
+    { demo: 'recmod', h: 'Un montant qui change', p: 'Touche un récurrent, tape le nouveau montant et choisis à partir de quel mois. Les mois d\'avant gardent l\'ancien. Au même endroit, tu peux aussi l\'arrêter.', go: '#/recurrents' }
+  ] },
+  { id: 'comptes', t: 'Comptes et virements', s: 'Livrets, espèces, mettre à jour un solde', c: '#34C759', i: 'bank', cards: [
+    { demo: 'comptes', h: 'Tous tes comptes', p: 'Depuis l\'accueil, glisse deux fois vers la gauche. Touche un compte pour voir tout son historique. Pour en ajouter un, touche Gérer.', go: '#/@acc' },
+    { demo: 'virement', h: 'Faire un virement', p: 'Il déplace l\'argent d\'un compte à l\'autre. Ce n\'est ni une dépense ni un gain : ta cagnotte ne change pas.', go: '#/@acc' },
+    { demo: 'solde', h: 'Mettre à jour un solde', p: 'Le solde ne correspond pas à ta banque ? Touche le compte puis « Mettre à jour le solde », et tape le vrai montant. L\'appli ajoute la différence.', go: '#/@acc' },
+    { demo: 'deux', h: 'Payer avec deux comptes', p: 'Une partie en espèces, le reste par carte ? Dans la roulette du compte, choisis « Deux comptes » et tape une seule part. L\'appli calcule l\'autre.', go: '#/' }
+  ] },
+  { id: 'outils', t: 'Objectifs et outils', s: 'Analyser, Objectifs, Et si ?', c: '#AF52DE', i: 'target', cards: [
+    { demo: 'analyser', h: 'Analyser', p: 'Touche des dépenses pour les additionner. Tu vois leur part dans ton mois, et ce que ça ferait sur un an.', go: '#/outils/analyser' },
+    { demo: 'objectif', h: 'Les objectifs', p: 'Fixe un maximum par mois pour ce que tu veux, puis choisis les dépenses qui comptent dedans. La barre avance, et passe à l\'orange quand tu t\'approches du maximum.', go: '#/outils/objectifs' },
+    { demo: 'etsi', h: 'Et si ?', p: 'Touche les récurrents que tu arrêterais pour voir ce que tu garderais. Dans l\'onglet Achats, teste une dépense avant de la faire. Tes vrais chiffres ne bougent pas.', go: '#/outils/etsi' }
+  ] },
+  { id: 'recap', t: 'Récap et export', s: 'Bilan du mois, de l\'année, fichier Excel', c: '#30B0C7', i: 'chart', cards: [
+    { demo: 'bilan', h: 'Le mois ou l\'année', p: 'Ce que tu as dépensé, ce que tu as gagné et ce qu\'il te reste. Touche Mois ou Année pour passer de l\'un à l\'autre.', go: '#/recap' },
+    { demo: 'annee', h: 'Ton année d\'un coup d\'œil', p: 'En vert tes gains, en rouge tes dépenses. Touche un mois pour ouvrir son récap.', go: '#/recap@an' },
+    { demo: 'export', h: 'Exporter en Excel', p: 'Dans le récap de l\'année, touche « Exporter » et choisis l\'année. Tu obtiens un fichier avec le récap, toutes tes opérations et un onglet par mois.', go: '#/recap@an' }
+  ] }
+];
+function guideGo(ch, i) { sessionStorage.setItem('guide-at', String(i || 0)); location.hash = '#/guide/' + ch; }
+function viewGuide(app, arg) {
+  const ch = GCH.find(c => c.id === arg);
+  if (!ch) {
+    app.innerHTML = `<div data-view="guide" class="scr settings gindex">
+      <header class="top big"><div class="tt"><a href="#/reglages" class="back">${ICON.chevR}<span>Réglages</span></a><h1 class="large">Guide de l'appli</h1></div><div class="acts"><span class="syncslot"></span></div></header>
+      ${banner()}
+      <p class="glead">Tout ce que l'appli sait faire, expliqué simplement, avec de petites démonstrations à toucher.</p>
+      <div class="list">${GCH.map(c => `<a href="#/guide/${c.id}" class="row">${ico(c.c, c.i)}<span class="in"><span class="tx"><b>${esc(c.t)}</b><span>${esc(c.s)}</span></span><span class="chev">${ICON.chevR}</span></span></a>`).join('')}</div>
+      <div class="secth">Petites bulles</div>
+      <div class="list"><button type="button" class="row" id="tipsAgain">${ico('#FF9500', 'spark')}<span class="in"><span class="tx"><b>Revoir les petites bulles</b><span>Elles reviennent une à la fois, sur chaque page</span></span></span></button></div>
+    </div>`;
+    $('#tipsAgain').addEventListener('click', tipsReplay);
+    return;
+  }
+  const at = Math.min(ch.cards.length - 1, Number(sessionStorage.getItem('guide-at') || 0)); sessionStorage.removeItem('guide-at');
+  app.innerHTML = `<div data-view="guide" class="scr settings gchap">
+    <header class="top big"><div class="tt"><a href="#/guide" class="back">${ICON.chevR}<span>Guide</span></a><h1 class="large">${esc(ch.t)}</h1></div><div class="acts"><span class="syncslot"></span></div></header>
+    ${banner()}
+    <div class="gcards" id="gcards">${ch.cards.map((c, i) => `<section class="gcard" data-i="${i}"><div class="gdemo" data-demo="${c.demo}"></div><div class="gtxt"><div class="gnum">${i + 1} sur ${ch.cards.length}</div><h2>${esc(c.h)}</h2><p>${esc(c.p)}</p></div><button type="button" class="gtry" data-go="${c.go}">Essayer dans l'appli ${ICON.chevR}</button></section>`).join('')}</div>
+    <div class="gdots" id="gdots">${ch.cards.map((c, i) => `<button type="button" data-i="${i}" aria-label="Fiche ${i + 1}"${i === at ? ' class="on"' : ''}></button>`).join('')}</div>
+  </div>`;
+  const wrap = $('#gcards'), dots = $$('#gdots button');
+  const cardW = () => wrap.children[0].getBoundingClientRect().width + parseFloat(getComputedStyle(wrap).columnGap || 0);
+  const idx = () => Math.round(wrap.scrollLeft / cardW());
+  let rq = 0, curI = at;
+  wrap.addEventListener('scroll', () => { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; const i = idx(); if (i !== curI) { curI = i; dots.forEach((d, j) => d.classList.toggle('on', j === i)); } }); }, { passive: true });
+  dots.forEach(d => d.addEventListener('click', () => wrap.scrollTo({ left: Number(d.dataset.i) * cardW(), behavior: 'smooth' })));
+  if (at) { wrap.style.scrollBehavior = 'auto'; wrap.scrollLeft = at * cardW(); requestAnimationFrame(() => { wrap.scrollLeft = at * cardW(); wrap.style.scrollBehavior = ''; }); }
+  app.addEventListener('click', e => {
+    const b = e.target.closest('.gtry'); if (!b) return;
+    const [h, pgN] = b.dataset.go.split('@'); location.hash = h;   // @up = page À venir, @acc = page des comptes
+    if (pgN === 'an') setTimeout(() => $('#rseg [data-r="y"]:not(.on)')?.click(), 420);
+    if (h === '#/') setTimeout(() => { const pg = $('#pager'), t = pgN && $(pgN === 'up' ? '#upPage' : '#accPage')?.closest('.pg'); if (pg && !isDesk()) pg.scrollTo({ left: t ? t.offsetLeft - pg.firstElementChild.offsetLeft : homeX(), behavior: 'smooth' }); }, 420);
+  });
+  // chaque démonstration démarre quand sa fiche est bien visible, et s'arrête quand on la quitte
+  const io = new IntersectionObserver(es => { for (const e of es) { const d = $('.gdemo', e.target); if (!d.__demo) d.__demo = GDEMO[d.dataset.demo](d); d.__demo[e.isIntersecting && e.intersectionRatio > .6 ? 'play' : 'stop'](); } }, { root: wrap, threshold: [0, .6, 1] });
+  $$('.gcard', wrap).forEach(c => io.observe(c));
+  const mo = new MutationObserver(() => { if (!wrap.isConnected) { io.disconnect(); mo.disconnect(); $$('.gdemo').forEach(d => d.__demo?.stop()); } });
+  mo.observe(app, { childList: true });
+}
+
+/* démonstrations : fausses données, seulement transform et opacity pendant les mouvements */
+const gEur = c => (c / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f') + '\u00a0€';
+const GDEMO = {
+  saisie(el) {
+    el.innerHTML = `<div class="dm dms"><div class="dms-amt"><span class="dms-a">0,00 €</span><span class="dms-car"></span></div><div class="dms-mot">Motif</div><button type="button" class="dms-ok">Ajouter</button><div class="dms-list"></div><div class="dms-toast">Noté</div></div>`;
+    const A = $('.dms-a', el), M = $('.dms-mot', el), ok = $('.dms-ok', el), L = $('.dms-list', el), T = $('.dms-toast', el);
+    const EX = [['12,50', 'Boulangerie'], ['2,40', 'Café'], ['8,90', 'Pharmacie'], ['31,20', 'Courses']];
+    let n = 0, tm = [], on = false, ready = false;
+    const later = (f, ms) => tm.push(setTimeout(f, ms));
+    const add = () => {
+      if (!ready) return; ready = false; ok.classList.remove('wait'); ok.classList.add('hit');
+      const [a, m] = EX[n % EX.length]; n++;
+      const r = document.createElement('div'); r.className = 'dms-row in'; r.innerHTML = `<span>${m}</span><b>−${a} €</b>`;
+      L.prepend(r); while (L.children.length > 3) L.lastChild.remove();
+      requestAnimationFrame(() => requestAnimationFrame(() => r.classList.remove('in')));
+      T.classList.add('on'); later(() => T.classList.remove('on'), 1100);
+      A.textContent = '0,00 €'; A.classList.remove('full'); M.textContent = 'Motif'; M.classList.remove('full');
+      later(() => ok.classList.remove('hit'), 300);
+      later(type, 1500);
+    };
+    const type = () => {
+      if (!on) return;
+      const [a, m] = EX[n % EX.length]; let i = 0, j = 0;
+      const ta = () => { if (!on) return; i++; A.textContent = a.slice(0, i) + ' €'; A.classList.add('full'); if (i < a.length) later(ta, 120); else later(tm2, 300); };
+      const tm2 = () => { if (!on) return; j++; M.textContent = m.slice(0, j); M.classList.add('full'); if (j < m.length) later(tm2, 70); else { ready = true; ok.classList.add('wait'); later(add, 2600); } };
+      ta();
+    };
+    ok.addEventListener('click', add);
+    return { play() { if (on) return; on = true; later(type, 500); }, stop() { on = false; ready = false; tm.forEach(clearTimeout); tm = []; ok.classList.remove('wait'); } };
+  },
+  choix(el) {
+    const K = [['Dépense', 'neg', '−12,50 €', 'Compte courant'], ['Gain', 'pos', '+12,50 €', 'Compte courant'], ['Virement', '', '12,50 €', 'Compte courant → Livret A'], ['Retrait', '', '12,50 €', 'Compte courant → Espèces'], ['Dépôt', '', '12,50 €', 'Espèces → Compte courant']];
+    el.innerHTML = `<div class="dm dmc"><div class="dmc-box"><div class="dmc-band"></div><div class="dmc-w" tabindex="0" aria-label="Type">${K.map(k => `<div class="dmc-i">${k[0]}</div>`).join('')}</div></div><div class="dmc-p"><b class="dmc-v"></b><span class="dmc-a"></span></div><div class="dmc-hint">Fais tourner la roulette</div></div>`;
+    const w = $('.dmc-w', el), items = $$('.dmc-i', el), V = $('.dmc-v', el), Ac = $('.dmc-a', el), hint = $('.dmc-hint', el);
+    let cur = -1, rq = 0, touched = false, tm = [];
+    const IH = 40;
+    const upd = () => { rq = 0; const i = Math.max(0, Math.min(K.length - 1, Math.round(w.scrollTop / IH))); if (i === cur) return; cur = i; items.forEach((x, j) => x.classList.toggle('on', j === i)); V.textContent = K[i][2]; V.className = 'dmc-v ' + K[i][1]; Ac.textContent = K[i][3]; };
+    w.addEventListener('scroll', () => { if (!rq) rq = requestAnimationFrame(upd); }, { passive: true });
+    const touch = () => { touched = true; hint.classList.add('off'); };
+    w.addEventListener('pointerdown', touch); w.addEventListener('touchstart', touch, { passive: true }); w.addEventListener('wheel', touch, { passive: true });
+    items.forEach((x, j) => x.addEventListener('click', () => { touch(); w.scrollTo({ top: j * IH, behavior: 'smooth' }); }));
+    requestAnimationFrame(upd);
+    return { play() { if (touched) return; tm.push(setTimeout(() => !touched && w.scrollTo({ top: IH, behavior: 'smooth' }), 900), setTimeout(() => !touched && w.scrollTo({ top: 2 * IH, behavior: 'smooth' }), 2100), setTimeout(() => !touched && w.scrollTo({ top: 0, behavior: 'smooth' }), 3400)); },
+      stop() { tm.forEach(clearTimeout); tm = []; } };
+  }
+};
+
+/* ---------- démonstrations avec les vrais éléments de l'appli ----------
+   Mêmes classes que les vraies pages (lignes, tuiles, boutons, bas du tableau…) : on ne montre rien qui n'existe pas.
+   Un doigt joue la scène ; dès qu'on touche soi-même, il s'arrête et la démonstration répond comme l'appli. */
+const gE = c => gEur(Math.abs(c)), gS = c => (c < 0 ? '-' : '+') + gE(c);
+const gDot = c => `<i class="adot" style="background:${c}"></i>`;
+const GCOL = { cc: '#2F6FD6', la: '#7A5AF8', pf: '#D97706' };
+function gStage(el, cls, html, setup) {
+  el.innerHTML = `<div class="dm gx ${cls}"></div><i class="gfing" aria-hidden="true"></i>`;
+  const box = $('.gx', el), F = $('.gfing', el);
+  const fit = () => { if (el.offsetWidth) box.style.zoom = Math.min(el.offsetWidth / 374, el.offsetHeight / 278).toFixed(4); };   // toujours la même mise en page qu'un vrai écran, à l'échelle de la fiche
+  fit(); new ResizeObserver(fit).observe(el);
+  let run = 0, on = false, touched = false, dirty = false, script = null, tms = [];
+  const reset = () => { tms.forEach(clearTimeout); tms = []; box.innerHTML = html + '<div class="gtoast" role="status"></div>'; script = setup(api); dirty = false; };
+  const near = (x, y) => { if (!F.classList.contains('on')) { F.style.transition = 'none'; pos(x + 26, y + 34); void F.offsetWidth; F.style.transition = ''; } };   // il apparaît près de sa cible
+  const pos = (x, y) => { F.style.transform = `translate(${x}px,${y}px)`; };
+  const at = t => { const r = t.getBoundingClientRect(), e = el.getBoundingClientRect(), k = e.width / (el.offsetWidth || 1); return [(r.left - e.left + r.width / 2) / k, (r.top - e.top + r.height / 2) / k]; };
+  const api = {
+    box, el, q: s => $(s, box), all: s => $$(s, box),
+    later: (f, ms) => tms.push(setTimeout(f, ms)),
+    wait: ms => { const me = run; return new Promise(r => setTimeout(() => { if (me === run) r(); }, ms)); },   // scène quittée : la suite n'arrive jamais
+    async tap(s, w = 650) {
+      const t = typeof s === 'string' ? $(s, box) : s; if (!t) return;
+      const [x, y] = at(t); near(x, y); pos(x, y); F.classList.add('on'); await api.wait(620);
+      F.classList.add('hit'); await api.wait(170); t.click(); await api.wait(140); F.classList.remove('hit'); await api.wait(w);
+    },
+    async drag(s, dx, dy, f, w = 700) {   // le doigt glisse pendant 0,6 s
+      const t = $(s, box); if (!t) return; const [x, y] = at(t);
+      near(x - dx / 2, y - dy / 2); pos(x - dx / 2, y - dy / 2); F.classList.add('on'); await api.wait(600); F.classList.add('hit', 'slide'); await api.wait(160);
+      pos(x + dx / 2, y + dy / 2); f(); await api.wait(620); F.classList.remove('hit', 'slide', 'on'); await api.wait(w);
+    },
+    rest() { F.classList.remove('on', 'hit', 'slide'); },
+    toast(m) { const T = $('.gtoast', box); T.textContent = m; T.classList.add('on'); clearTimeout(T.__t); T.__t = setTimeout(() => T.classList.remove('on'), 1700); tms.push(T.__t); }
+  };
+  const halt = () => { run++; on = false; api.rest(); };
+  const mine = e => { if (e.isTrusted && !touched) { touched = true; halt(); } };
+  el.addEventListener('click', mine, true);
+  el.addEventListener('pointerdown', e => { if (e.target.closest?.('.gwh, .cells, .mt')) mine(e); }, true);   // roulettes et lignes à glisser : dès que le doigt se pose
+  reset();
+  return {
+    async play() {
+      if (on || touched) return; on = true; const me = ++run;
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      while (me === run) { if (dirty) reset(); await api.wait(900); dirty = true; await script(); api.rest(); await api.wait(2200); }
+    },
+    stop() { halt(); touched = false; if (dirty) { dirty = false; reset(); } }
+  };
+}
+// les lignes glissent à leur nouvelle place
+function gMove(box, sel, key, f) {
+  const a = new Map([...$$(sel, box)].map(x => [x.dataset[key], x.getBoundingClientRect().top])); f();
+  const z = box.getBoundingClientRect().height / (box.offsetHeight || 1) || 1;
+  for (const x of $$(sel, box)) {
+    const o = a.get(x.dataset[key]), d = o == null ? null : (o - x.getBoundingClientRect().top) / z;
+    if (d === null) x.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 460, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    else if (Math.abs(d) > 1) x.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 520, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+}
+// un montant qui défile jusqu'à sa nouvelle valeur
+function gNum(el, from, to, fmt = gE) {
+  const t0 = performance.now(), D = 700; const id = el.__g = (el.__g || 0) + 1;
+  const st = t => { if (el.__g !== id || !el.isConnected) return; const k = Math.min(1, (t - t0) / D), e = 1 - Math.pow(1 - k, 3); el.textContent = fmt(Math.round(from + (to - from) * e)); if (k < 1) requestAnimationFrame(st); };
+  requestAnimationFrame(st);
+}
+const gSheet = (cls, html) => `<div class="gveil"></div><div class="gsh ${cls}"><div class="grab"></div>${html}</div>`;
+const gOpen = (g, on) => { g.q('.gsh').classList.toggle('on', on); g.q('.gveil').classList.toggle('on', on); };
+const gType = (g, el, txt, ms = 85) => { let i = 0; el.classList.add('full'); const k = () => { i++; el.textContent = txt.slice(0, i); if (i < txt.length) g.later(k, ms); }; k(); };
+// une petite roulette, comme celles de l'appli
+const gWheelHtml = (L, cls = '') => `<div class="gwh ${cls}"><div class="gwh-c" tabindex="0">${L.map(x => `<div class="gwh-i">${esc(x)}</div>`).join('')}</div></div>`;
+function gWheel(root, i0, cb) {
+  const c = $('.gwh-c', root), it = [...c.children], H = 36; let cur = -1, rq = 0;
+  const upd = () => { rq = 0; const i = Math.max(0, Math.min(it.length - 1, Math.round(c.scrollTop / H))); if (i === cur) return; cur = i; it.forEach((x, j) => { x.classList.toggle('on', j === i); x.classList.toggle('nr', Math.abs(j - i) === 1); }); cb && cb(i); };
+  c.addEventListener('scroll', () => { if (!rq) rq = requestAnimationFrame(upd); }, { passive: true });
+  it.forEach((x, j) => x.addEventListener('click', () => c.scrollTo({ top: j * H, behavior: 'smooth' })));
+  requestAnimationFrame(() => { c.scrollTop = i0 * H; upd(); });
+  return { get: () => cur, to: i => c.scrollTo({ top: i * H, behavior: 'smooth' }) };
+}
+// une ligne de « À venir », exactement comme sur la page de gauche de l'accueil
+const gUpRow = o => `<div class="row upc-item${o.s ? ' is-star' : ''}${o.pr ? ' is-pv' : ''}" data-id="${o.id}"><button type="button" class="upc-star" aria-label="${o.s ? 'Retirer des épinglés' : 'Épingler'}">${o.s ? ICON.starF : ICON.star}</button><span class="in"><button type="button" class="upc-main tx"><b>${o.m}</b><span>${o.d}${o.pr ? ' · prévu' : ''}${o.rec ? ' · récurrent' : ''}</span></button><span class="val ${o.pr ? 'pv' : o.v < 0 ? 'neg' : 'pos'}">${gS(o.v)}</span></span></div>`;
+const gUpList = L => { const a = L.filter(o => o.s), b = L.filter(o => !o.s); return (a.length ? `<div class="secth">Épinglés</div><div class="list">${a.map(gUpRow).join('')}</div>` : '') + (b.length ? `<div class="secth">Janvier</div><div class="list">${b.map(gUpRow).join('')}</div>` : ''); };
+const gRow = (m, s, v, x = '') => `<span class="in"><span class="tx"><b>${m}</b><span>${s}</span></span><span class="val ${v < 0 ? 'neg' : 'pos'}">${gS(v)}</span>${x}</span>`;
+const gChev = () => `<span class="chev">${ICON.chevR}</span>`;
+const gTrow = (o, on) => `<button type="button" class="trow${on ? ' on' : ''}" data-i="${o.i}"><span class="ttx"><b>${o.m}</b><span>${o.c ? gDot(o.c) : ''}${o.d}</span></span><span class="tv">${gE(o.v)}</span></button>`;
+
+Object.assign(GDEMO, {
+  /* l'accueil (bouton Prévu, Ajouter, Épingler), puis la vraie ligne dans « À venir » */
+  prevu: el => gStage(el, 'g2', `<div class="gsc ghome"><div class="gamt">35,00 €</div><div class="gmot">Cadeau Léa</div><div class="e3">
+      <div class="knobs plain">${[['Dépense', 'neg'], ['dim. 24 janv.', '']].map(([t, c]) => `<div class="knob"><span class="kv"><span class="ktrack"><span class="kt ${c}"><span class="kg"><span class="kn">${t}</span></span></span></span></span></div>`).join('')}</div>
+      <div class="okrow"><label class="f3 pv"><input type="checkbox">${ICON.clock}<span>Prévu</span></label><button type="button" class="ok vpill">Ajouter</button><label class="f3 st"><input type="checkbox">${ICON.star}<span>Épingler</span></label></div></div></div>
+    <div class="gsc gup off"><h2>À venir</h2><div class="gl upc"></div></div>`, g => {
+    const H = g.q('.ghome'), U = g.q('.gup'), P = g.q('.pv input'), S = g.q('.st input');
+    const back = () => { H.classList.remove('off'); U.classList.add('off'); P.checked = S.checked = false; };
+    g.q('.vpill').addEventListener('click', () => {
+      const n = { id: 'n', m: 'Cadeau Léa', d: 'dim. 24 janv. · dans 9 j', v: -3500, pr: P.checked, s: S.checked };
+      const L = [{ id: 'l', m: 'Assurance auto', d: 'mar. 19 janv. · dans 4 j', v: -4800, rec: 1 }, n], draw = () => { g.q('.gl').innerHTML = gUpList(L); };
+      draw(); H.classList.add('off'); U.classList.remove('off');
+      g.q('.gl').onclick = e => { const r = e.target.closest('.upc-star')?.closest('.row'); if (!r) return; const o = L.find(x => x.id === r.dataset.id); o.s = !o.s; gMove(g.box, '.gup .row', 'id', draw); };
+      g.later(back, 5200);
+    });
+    return async () => { await g.tap('.f3.pv', 500); await g.tap('.f3.st', 500); await g.tap('.vpill', 300); g.rest(); await g.wait(3300); };
+  }),
+
+  /* une ligne du tableau, la fenêtre Modifier, puis la flèche ↶ en haut */
+  annuler: el => {
+    const row = (id, m, w, v, c) => `<button type="button" class="row" data-id="${id}"><i class="dot" style="background:${c}"></i>${gRow(m, w, v)}</button>`;
+    const O = { a: ['Café', 'Porte-monnaie', -240, GCOL.pf], b: ['Cinéma', 'Compte courant', -1150, GCOL.cc] };
+    return gStage(el, 'gann', `<div class="ghd"><b>Décembre</b><span class="hist"><button type="button" class="gu" disabled aria-label="Annuler">${ICON.undo}</button><button type="button" class="gr" disabled aria-label="Rétablir">${ICON.redo}</button></span></div><div class="lh"><span>Lundi 14 décembre</span></div><div class="list gl"></div>
+      ${gSheet('', `<h2>Modifier</h2><div class="gfld big"></div><div class="gfld" data-f="m"></div><div class="btnrow"><button type="button" class="btn gno">Annuler</button><button type="button" class="btn danger">Supprimer</button><button type="button" class="btn primary gno">Enregistrer</button></div>`)}`, g => {
+      const L = g.q('.gl'), U = g.q('.gu'), Rd = g.q('.gr'); let on = ['a', 'b'], cur = null, last = null;
+      const draw = () => { L.innerHTML = on.map(i => row(i, ...O[i])).join(''); U.disabled = on.length === 2 || !last; Rd.disabled = !(last && on.length === 2); }; draw();
+      const go = f => gMove(g.box, '.gl .row', 'id', () => { f(); draw(); });
+      L.addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; cur = r.dataset.id; g.q('.gfld.big').textContent = gE(O[cur][2]).replace(/\s€/, ''); g.q('[data-f="m"]').textContent = O[cur][0]; gOpen(g, true); });
+      g.all('.gno').forEach(b => b.addEventListener('click', () => gOpen(g, false)));
+      g.q('.danger').addEventListener('click', () => { gOpen(g, false); g.later(() => { last = null; if (on.length < 2) { on = ['a', 'b']; } last = cur; go(() => { on = ['a', 'b'].filter(i => i !== cur); }); g.toast('Supprimé.'); }, 380); });
+      U.addEventListener('click', () => go(() => { on = ['a', 'b']; }));
+      Rd.addEventListener('click', () => go(() => { on = on.filter(i => i !== last); }));
+      return async () => { await g.tap('[data-id="b"]', 900); await g.tap('.danger', 1500); await g.tap('.gu', 1500); };
+    });
+  },
+
+  /* ----- le tableau ----- */
+  vues: el => {
+    const O = [[3, 'jeu.', 'Jeudi 3', 'Boulangerie', -420, GCOL.pf, 'Porte-monnaie'], [5, 'sam.', 'Samedi 5', 'Loyer', -65000, GCOL.cc, 'Récurrent · Compte courant'], [6, 'dim.', 'Dimanche 6', 'Courses', -5961, GCOL.cc, 'Compte courant']];
+    const N = { 3: 'jeu.', 4: 'ven.', 5: 'sam.', 6: 'dim.', 7: 'lun.' };
+    const num = v => (v < 0 ? '−' : '') + gE(v).replace(/\s€/, '');
+    return gStage(el, 'gvues', `<div class="vseg" data-seg="gvue"><button type="button" data-v="t">Tableau</button><button type="button" data-v="l" class="on">Liste</button></div>
+      <div class="gfade"><div class="gp" data-p="l">${O.map(o => `<div class="lday"><div class="lh"><span>${o[2]} décembre</span><span class="num">${gS(o[4])}</span></div><div class="list"><div class="row"><i class="dot" style="background:${o[5]}"></i>${gRow(o[3], o[6], o[4])}</div></div></div>`).join('')}</div>
+      <div class="gp off" data-p="t">${[3, 4, 5, 6, 7].map(d => { const o = O.find(x => x[0] === d); return `<div class="dayrow${d % 2 ? '' : ' alt'}"><div class="dcol"><span>${N[d]}</span><b>${d}</b></div><div class="cw"><div class="cells">${o ? `<div class="op"><span class="m"><span>${o[3]}</span></span><span class="v neg"><i class="dot" style="background:${o[5]}"></i>${num(o[4])}</span></div>` : ''}</div></div><div class="tot">${o ? `<span class="neg">${num(o[4])}</span>` : '<span class="z">—</span>'}</div></div>`; }).join('')}</div></div>`, g => {
+      const set = v => { g.all('.vseg button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); g.all('.gp').forEach(p => p.classList.toggle('off', p.dataset.p !== v)); };
+      g.q('.vseg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) set(b.dataset.v); });
+      return async () => { await g.tap('[data-v="t"]', 1900); await g.tap('[data-v="l"]', 1000); };
+    });
+  },
+  mois: el => {
+    const M = [['2026', 'Novembre', 77746, 186410], ['2026', 'Décembre', 83198, 2000], ['2027', 'Janvier', 71240, 190000], ['2027', 'Février', 69800, 190000]];
+    return gStage(el, 'gmois', `<div class="mt"><span class="yr"><span></span>${ICON.chevD}</span><h1 class="large"></h1></div>
+      <div class="gbar"><div class="mbar-main"><span><small>Pertes</small><b class="neg"></b></span><span><small>Gains</small><b class="pos"></b></span><span><small>Différence</small><b></b></span></div></div>
+      ${gSheet('', `<div class="sbar"><span class="l"></span><h2>Mois</h2><button type="button" class="rt">OK</button></div>${gWheelHtml(M.map(m => m[1] + ' ' + m[0]))}`)}`, g => {
+      let i = 1; const T = g.q('.large'), B = g.all('.mbar-main b'); let W = null;
+      const draw = () => { const m = M[i], d = m[3] - m[2]; g.q('.yr span').textContent = m[0]; T.textContent = m[1]; B[0].textContent = gE(m[2]); B[1].textContent = gE(m[3]); B[2].textContent = (d < 0 ? '-' : '') + gE(d); B[2].className = d < 0 ? 'neg' : 'pos'; };
+      const go = n => { const j = Math.max(0, Math.min(M.length - 1, i + n)); if (j === i) return; i = j; T.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-60 * n}px)`, opacity: 0 }], { duration: 170, easing: 'ease-in' }).onfinish = () => { draw(); T.animate([{ transform: `translateX(${60 * n}px)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 300, easing: 'cubic-bezier(.2,.8,.2,1)' }); }; };
+      draw(); const mt = g.q('.mt'); let x0 = null, moved = false;
+      // le doigt sur le nom du mois : on garde le geste pour la démonstration, la fiche ne part pas
+      mt.addEventListener('pointerdown', e => { x0 = e.clientX; moved = false; }); 
+      mt.addEventListener('touchmove', e => { if (x0 !== null) { if (e.cancelable) e.preventDefault(); if (!moved && Math.abs(e.touches[0].clientX - x0) > 30) { moved = true; go(e.touches[0].clientX < x0 ? 1 : -1); } } }, { passive: false });
+      mt.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && x0 !== null && !moved && Math.abs(e.clientX - x0) > 30) { moved = true; go(e.clientX < x0 ? 1 : -1); } });
+      for (const ev of ['pointerup', 'touchend', 'touchcancel']) mt.addEventListener(ev, () => { x0 = null; });
+      mt.addEventListener('click', () => { if (moved) { moved = false; return; } if (!W) W = gWheel(g.q('.gwh'), i); else W.to(i); gOpen(g, true); });
+      g.q('.rt').addEventListener('click', () => { gOpen(g, false); const j = W.get(); if (j !== i) { i = j; draw(); } });
+      return async () => { await g.drag('.mt', -110, 0, () => go(1)); await g.drag('.mt', 110, 0, () => go(-1)); await g.tap('.large', 700); W.to(3); await g.wait(1000); await g.tap('.rt', 500); };
+    });
+  },
+  suite: el => {
+    const O = [['Café', '−2,40', GCOL.pf], ['Courses', '−59,61', GCOL.cc], ['Pharmacie', '−6,16', GCOL.cc], ['Cinéma', '−11,50', GCOL.pf], ['Essence', '−45,26', GCOL.cc]];
+    const op = o => `<div class="op"><span class="m"><span>${o[0]}</span></span><span class="v neg"><i class="dot" style="background:${o[2]}"></i>${o[1]}</span></div>`;
+    const day = (d, n, L, t, m) => `<div class="dayrow${d % 2 ? '' : ' alt'}"><div class="dcol"><span>${n}</span><b>${d}</b></div><div class="cw${m ? ' hasmore more' : ''}"><div class="cells">${L.map(op).join('')}</div>${m ? `<button type="button" class="nx" aria-label="Voir la suite">+${m}${ICON.chevR}</button>` : ''}</div><div class="tot"><span class="${L.length ? 'neg' : 'z'}">${t}</span></div></div>`;
+    return gStage(el, 'gsuite', `<div class="dayh"><div>Jour</div><div>Opérations</div><div class="tr">Total</div></div>${day(11, 'ven.', [O[2]], '−6,16')}${day(12, 'sam.', O, '−124,93', 2)}${day(13, 'dim.', [], '—')}${day(14, 'lun.', [O[4]], '−45,26')}`, g => {
+      const c = g.q('.hasmore .cells'), w = g.q('.hasmore'), upd = () => w.classList.toggle('more', c.scrollLeft < c.scrollWidth - c.clientWidth - 8);
+      c.addEventListener('scroll', upd, { passive: true });
+      g.q('.nx').addEventListener('click', () => c.scrollTo({ left: c.scrollWidth, behavior: 'smooth' }));
+      return async () => { await g.drag('.hasmore', -120, 0, () => c.scrollTo({ left: c.scrollWidth, behavior: 'smooth' }), 1500); await g.drag('.hasmore', 120, 0, () => c.scrollTo({ left: 0, behavior: 'smooth' }), 900); };
+    });
+  },
+  bas: el => gStage(el, 'gbas', `<div class="gbk"><div class="lh"><span>Samedi 26 décembre</span><span class="num">-45,12 €</span></div><div class="list"><div class="row"><i class="dot" style="background:${GCOL.cc}"></i>${gRow('Courses', 'Compte courant · 18:20', -4512)}</div></div></div><div class="gbar"><div class="mbar-detail gdet"><table><thead><tr><th></th><th>Espèces</th><th>Compte</th><th>Total</th></tr></thead><tbody><tr><th>Pertes</th><td class="neg">22,70 €</td><td class="neg">409,30 €</td><td class="neg">432,00 €</td></tr><tr><th>Gains</th><td class="pos">20,00 €</td><td>0,00 €</td><td class="pos">20,00 €</td></tr><tr><th>Cagnotte</th><td class="pos">111,90 €</td><td class="pos">1 855,10 €</td><td class="pos">1 967,00 €</td></tr></tbody></table></div>
+      <div class="mbar-pv"><i class="dot" style="background:var(--yellow)"></i><span class="pvt">Prévisionnel : <b>1 932,00 €</b> · <span class="gn">avec 1 prévu</span> · </span><button type="button" class="pvtog short">Retirer</button></div>
+      <button type="button" class="mbar-main"><span><small>Pertes</small><b class="neg">432,00 €</b></span><span><small>Gains</small><b class="pos">20,00 €</b></span><span><small>Différence</small><b class="neg">-412,00 €</b></span><span><small>Cagnotte</small><b class="pos">1 967,00 €</b></span></button></div>`, g => {
+    let pv = true; const B = g.q('.pvt b');
+    g.q('.pvtog').addEventListener('click', () => { pv = !pv; g.q('.pvtog').textContent = pv ? 'Retirer' : 'Compter'; g.q('.gn').textContent = pv ? 'avec 1 prévu' : 'sans les prévus'; gNum(B, pv ? 196700 : 193200, pv ? 193200 : 196700); });
+    g.q('.mbar-main').addEventListener('click', () => g.q('.gdet').classList.toggle('on'));
+    return async () => { await g.tap('.pvtog', 1500); await g.tap('.pvtog', 1300); await g.tap('.mbar-main', 2300); await g.tap('.mbar-main', 600); };
+  }),
+  cherche: el => {
+    const O = [['Loyer', 'Sam. 5 déc. 2026 · récurrent', -65000], ['Courses', 'Dim. 6 déc. 2026 · Compte courant', -5961], ['Courses', 'Mar. 22 déc. 2026 · Compte courant', -4512]], Q = [['cour', [1, 2]], ['650', [0]], ['6 déc', [1]]];
+    return gStage(el, 'gch search', `<div class="sfield">${ICON.search}<span class="gq">Motif, montant ou date</span></div><div class="sres"></div>`, g => {
+      const F = g.q('.gq'), R = g.q('.sres'); let n = 0;
+      const run = () => { const [q, L] = Q[n++ % Q.length], s = L.reduce((a, i) => a - O[i][2], 0); R.classList.add('off'); gType(g, F, q, 130);
+        g.later(() => { R.innerHTML = `<div class="sres-h"><span><b>${L.length}</b> résultat${L.length > 1 ? 's' : ''} · décembre 2026</span><span>Pertes <b class="neg">${gE(s)}</b></span></div><div class="list">${L.map(i => `<div class="row">${gRow(...O[i])}</div>`).join('')}</div>`; R.classList.remove('off'); }, q.length * 130 + 250); };
+      g.q('.sfield').addEventListener('click', run);
+      return async () => { for (let i = 0; i < 3; i++) { await g.tap('.sfield', 300); g.rest(); await g.wait(2500); } };
+    });
+  },
+
+  /* ----- à venir ----- */
+  avlist: el => gStage(el, 'gav upc', '<div class="gl"></div>', g => {
+    const L = [{ id: 'a', m: 'Loyer', d: 'mar. 5 janv. · dans 9 j', v: -65000, rec: 1 }, { id: 'b', m: 'Vacances : 2e paiement', d: 'ven. 15 janv. · dans 19 j', v: -32000, pr: 1 }, { id: 'c', m: 'Salaire', d: 'jeu. 28 janv. · dans 32 j', v: 190000, rec: 1 }];
+    const draw = () => { g.q('.gl').innerHTML = gUpList(L); }; draw();
+    g.q('.gl').addEventListener('click', e => { const s = e.target.closest('.upc-star'); if (!s) return; const o = L.find(x => x.id === s.closest('.row').dataset.id); o.s = !o.s; gMove(g.box, '.row', 'id', draw); });
+    return async () => { await g.tap('[data-id="b"] .upc-star', 1900); await g.tap('[data-id="b"] .upc-star', 1200); };
+  }),
+  confirmer: el => gStage(el, 'gav upc', `<div class="gl"></div>${gSheet('', `<h2>Modifier</h2><div class="gfld big">45,00</div><div class="gfld">Coiffeur</div><button type="button" class="btn confirm">✓ C'est arrivé : le compter</button><div class="btnrow"><button type="button" class="btn gno">Annuler</button><button type="button" class="btn primary gno">Enregistrer</button></div>`)}`, g => {
+    let L; const init = () => { L = [{ id: 'a', m: 'Coiffeur', d: 'lun. 4 janv. · dans 2 j', v: -4500, pr: 1 }, { id: 'b', m: 'Loyer', d: 'mar. 5 janv. · dans 3 j', v: -65000, rec: 1 }, { id: 'c', m: 'Salaire', d: 'jeu. 28 janv. · dans 26 j', v: 190000, rec: 1 }]; };
+    const draw = () => { g.q('.gl').innerHTML = gUpList(L); }; init(); draw();
+    g.q('.gl').addEventListener('click', e => { if (e.target.closest('[data-id="a"] .upc-main')) gOpen(g, true); });
+    g.all('.gno').forEach(b => b.addEventListener('click', () => gOpen(g, false)));
+    g.q('.confirm').addEventListener('click', () => { gOpen(g, false); g.later(() => { gMove(g.box, '.row', 'id', () => { L = L.filter(o => o.id !== 'a'); draw(); }); g.toast('Confirmé : compté dans les totaux.'); }, 380); g.later(() => gMove(g.box, '.row', 'id', () => { init(); draw(); }), 4200); });
+    return async () => { await g.tap('[data-id="a"] .upc-main', 900); await g.tap('.confirm', 400); g.rest(); await g.wait(3000); };
+  }),
+  cloche: el => gStage(el, 'g2', `<div class="gsc ghome gtop"><div class="ghd"><span><small>samedi 9 janvier</small><b>Mon budget</b></span><button type="button" class="icb bell">${ICON.bell}<span class="bellb">1</span></button></div></div>
+    <div class="gsc gup off"><h2>Notifications</h2><div class="gn1"><div class="secth">Prévus à régler</div><div class="card nitem"><div class="nhead"><span class="tx"><b>Coiffeur</b><span>Vendredi 8 janvier · Compte courant</span></span><span class="val neg">-45,00 €</span></div><div class="nacts"><button type="button" data-n="ok">C'est passé</button><button type="button" data-n="date">Changer la date</button><button type="button" class="del" data-n="del">Supprimer</button></div></div></div><div class="nempty off">${ICON.bell}<p>Aucune notification</p></div></div>`, g => {
+    const T = { ok: 'Compté dans les totaux.', date: 'Nouvelle date enregistrée.', del: 'Supprimé.' };
+    const see = v => { g.q('.gtop').classList.toggle('off', v); g.q('.gup').classList.toggle('off', !v); };
+    g.q('.bell').addEventListener('click', () => { g.q('.gn1').classList.remove('off'); g.q('.nempty').classList.add('off'); see(true); });
+    g.q('.nacts').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; g.q('.gn1').classList.add('off'); g.later(() => g.q('.nempty').classList.remove('off'), 300); if (b.dataset.n !== 'date') g.toast(T[b.dataset.n]); g.later(() => see(false), 2600); });
+    return async () => { await g.tap('.bell', 1300); await g.tap('[data-n="ok"]', 400); g.rest(); await g.wait(2600); };
+  }),
+
+  /* ----- les récurrents ----- */
+  recnew: el => {
+    const av = (l, m, d, v, id) => `<div class="row" data-id="${id}"><span class="av" style="background:${GCOL.cc}">${l}</span><span class="in"><span class="tx"><b>${m}</b><span>${d}</span></span><span class="val neg">${gS(v)}</span>${gChev()}</span></div>`;
+    return gStage(el, 'grec', `<div class="ghd"><b>Récurrents</b><button type="button" class="icb blue">${ICON.plus}</button></div><div class="list gl"></div>
+      ${gSheet('', `<div class="sbar"><button type="button" class="l">Annuler</button><h2>Nouveau récurrent</h2><button type="button" class="rt">Ajouter</button></div><label class="glb">Motif<span class="gfld" data-f="m"></span></label><div class="grow"><label class="glb">Montant<span class="gfld" data-f="v"></span></label><label class="glb">Le … de chaque mois<span class="gfld" data-f="j"></span></label></div>`)}`, g => {
+      const base = av('L', 'Loyer', 'Le 5 · tous les mois', -65000, 'l'), f = k => g.q(`[data-f="${k}"]`); g.q('.gl').innerHTML = base; let full = false;
+      g.q('.icb').addEventListener('click', () => { full = false; f('m').textContent = f('v').textContent = f('j').textContent = ''; gMove(g.box, '.gl .row', 'id', () => { g.q('.gl').innerHTML = base; }); gOpen(g, true); g.later(() => gType(g, f('m'), 'Salle de sport', 60), 600); g.later(() => gType(g, f('v'), '29,90'), 1600); g.later(() => { gType(g, f('j'), '12'); full = true; }, 2200); });
+      g.q('.l').addEventListener('click', () => gOpen(g, false));
+      g.q('.rt').addEventListener('click', () => { if (!full) return; gOpen(g, false); g.later(() => { gMove(g.box, '.gl .row', 'id', () => { g.q('.gl').innerHTML = base + av('S', 'Salle de sport', 'Le 12 · tous les mois', -2990, 's'); }); g.toast('Récurrent ajouté.'); }, 380); });
+      return async () => { await g.tap('.icb', 200); g.rest(); await g.wait(2300); await g.tap('.rt', 400); g.rest(); await g.wait(1900); };
+    });
+  },
+  freq: el => gStage(el, 'gfreq', `<div class="list"><div class="row"><span class="av" style="background:${GCOL.cc}">A</span><span class="in"><span class="tx"><b>Assurance auto</b><span class="gfq">Le 12 · tous les mois</span></span><span class="val neg">-48,00 €</span></span></div></div>
+      <div class="gfw"><span>Tous les</span>${gWheelHtml(['1', '2', '3', '4', '5', '6'], 'n')}${gWheelHtml(['mois', 'ans'], 'u')}</div>`, g => {
+    let A, B; const upd = () => { if (!A || !B) return; const n = A.get() + 1, a = B.get() === 1; g.q('.gfq').textContent = 'Le 12 · ' + freqLabel(a ? n * 12 : n).toLowerCase(); };
+    A = gWheel(g.q('.gwh.n'), 0, () => upd()); B = gWheel(g.q('.gwh.u'), 0, () => upd());
+    return async () => { await g.drag('.gwh.n', 0, -70, () => A.to(2), 1500); await g.drag('.gwh.n', 0, 70, () => A.to(0), 700); await g.drag('.gwh.u', 0, -36, () => B.to(1), 1700); };
+  }),
+  recmod: el => {
+    const day = (t, v, id) => `<div class="lday" data-id="${id}"><div class="lh"><span>${t}</span></div><div class="list"><button type="button" class="row"><i class="dot" style="background:${GCOL.cc}"></i>${gRow('Loyer', 'Récurrent · Compte courant', v)}</button></div></div>`;
+    return gStage(el, 'grmod', `<div class="gl">${day('Samedi 5 décembre', -65000, 'd')}${day('Mardi 5 janvier', -65000, 'j')}</div>
+      ${gSheet('', `<h2>Loyer</h2><div class="grow"><label class="glb">Montant<span class="gfld" data-f="v">650,00</span></label><label class="glb">Appliquer à partir de<span class="gfld">Janvier 2027 <i>▾</i></span></label></div><button type="button" class="btn primary">Enregistrer la modification</button>`)}`, g => {
+      const V = g.q('[data-f="v"]'), J = g.q('[data-id="j"] .val'); let c = 65000, full = false;
+      g.q('.gl').addEventListener('click', e => { if (!e.target.closest('.row')) return; full = false; V.textContent = gE(c).replace(/\s€/, ''); gOpen(g, true); g.later(() => { gType(g, V, c === 65000 ? '680,00' : '650,00', 110); full = true; }, 900); });
+      g.q('.btn').addEventListener('click', () => { gOpen(g, false); if (!full) return; const o = c; c = c === 65000 ? 68000 : 65000; g.later(() => { gNum(J, o, c, x => '-' + gE(x)); J.closest('.list').classList.add('flash'); g.later(() => J.closest('.list').classList.remove('flash'), 1800); }, 420); });
+      return async () => { await g.tap('[data-id="j"] .row', 1500); await g.wait(500); await g.tap('.btn', 400); g.rest(); await g.wait(2400); };
+    });
+  },
+
+  /* ----- comptes ----- */
+  comptes: el => {
+    const A = { cc: ['Compte courant', 'Banque', 185500, GCOL.cc, [['Courses', 'le 6 · Compte courant', -5961], ['Loyer', 'le 5 · récurrent', -65000], ['Vers Livret A', 'le 2 · virement', -10000]]], la: ['Livret A', 'Banque', 360300, GCOL.la, [['Depuis Compte courant', 'le 2 · virement', 10000], ['Intérêts', 'le 1 · Livret A', 5210]]]}, tot = 545800;
+    return gStage(el, 'gacc', `<div class="card cag"><div class="ctitle">Cagnotte totale</div><div class="huge pos">${gE(tot)}</div><div class="split">${Object.values(A).map(a => `<i style="flex:${a[2]};background:${a[3]}"></i>`).join('')}</div></div>
+      <div class="acc-grid">${Object.entries(A).map(([k, a]) => `<button type="button" class="acc-tile" data-a="${k}"><span class="n">${a[0]}</span><small>${a[1]}</small><b style="color:${a[3]}">${gE(a[2])}</b></button>`).join('')}</div>
+      ${gSheet('ghist', '<h2></h2><div class="sub"></div><div class="card"><div class="list"></div></div>')}`, g => {
+      g.q('.acc-grid').addEventListener('click', e => { const t = e.target.closest('.acc-tile'); if (!t) return; const a = A[t.dataset.a]; g.q('.gsh h2').innerHTML = gDot(a[3]) + a[0]; g.q('.gsh .sub').innerHTML = `${a[1]} · solde aujourd'hui <b class="pos">${gE(a[2])}</b>`; g.q('.gsh .list').innerHTML = a[4].map(o => `<div class="item"><span class="main"><span class="t">${o[0]}</span><span class="s">${o[1]}</span></span><span class="amt ${o[2] < 0 ? 'neg' : 'pos'}">${gS(o[2])}</span></div>`).join(''); gOpen(g, true); });
+      const cl = () => gOpen(g, false); g.q('.gveil').addEventListener('click', cl); g.q('.gsh').addEventListener('click', cl);
+      return async () => { await g.tap('[data-a="cc"]', 1900); cl(); await g.wait(700); await g.tap('[data-a="la"]', 1900); cl(); await g.wait(500); };
+    });
+  },
+  virement: el => gStage(el, 'gvir', `<div class="acc-grid">${[['cc', 'Compte courant', 185500], ['la', 'Livret A', 360300]].map(a => `<div class="acc-tile" data-a="${a[0]}"><span class="n">${a[1]}</span><small>Banque</small><b style="color:${GCOL[a[0]]}">${gE(a[2])}</b></div>`).join('')}</div><div class="pills"><button type="button" class="pill">${ICON.swap}Virement</button></div>
+      ${gSheet('', `<h2>Ajouter</h2><div class="gfld big"></div><div class="mv"><div class="mvl">De</div><div class="seg accs"><span class="gch1">${gDot(GCOL.cc)}Compte courant</span></div><div class="mvl">Vers</div><div class="seg accs"><span class="gch1">${gDot(GCOL.la)}Livret A</span></div></div><div class="btnrow"><button type="button" class="btn gno">Annuler</button><button type="button" class="btn primary">Enregistrer</button></div>`)}`, g => {
+    let a = 185500, b = 360300, full = false; const V = g.q('.gfld'), A = g.q('[data-a="cc"] b'), B = g.q('[data-a="la"] b');
+    g.q('.pill').addEventListener('click', () => { full = false; V.textContent = ''; gOpen(g, true); g.later(() => { gType(g, V, '100,00', 110); full = true; }, 700); });
+    g.q('.gno').addEventListener('click', () => gOpen(g, false));
+    g.q('.primary').addEventListener('click', () => { gOpen(g, false); if (!full) return; g.later(() => { gNum(A, a, a - 10000); gNum(B, b, b + 10000); a -= 10000; b += 10000; }, 420); });
+    return async () => { await g.tap('.pill', 1700); await g.tap('.primary', 300); g.rest(); await g.wait(2300); };
+  }),
+  solde: el => gStage(el, 'gsol', `<div class="ghd c"><b>${gDot(GCOL.cc)}Compte courant</b><small>Banque · solde aujourd'hui <b class="pos gt">1 855,00 €</b></small></div><div class="list afix"><button type="button" class="row"><span class="in"><span class="tx"><b class="lnk">Mettre à jour le solde</b><span>Indique le vrai montant d'aujourd'hui</span></span>${gChev()}</span></button></div><div class="card ghl"><div class="list gl"></div></div>
+      ${gSheet('', `<h2>${gDot(GCOL.cc)}Mettre à jour le solde</h2><label class="glb">Ce que dit ta banque<span class="gfld" data-f="v"></span></label><p class="hint"></p><div class="btnrow"><button type="button" class="btn gno">Retour</button><button type="button" class="btn primary">Ajouter la ligne</button></div>`)}`, g => {
+    const it = (m, s, v, id) => `<div class="item" data-id="${id}"><span class="main"><span class="t">${m}</span><span class="s">${s}</span></span><span class="amt neg">${gS(v)}</span></div>`, base = it('Courses', 'le 22 · 18:20', -4512, 'a') + it('Restaurant', 'le 21 · 20:00', -3226, 'b');
+    const V = g.q('[data-f="v"]'), H = g.q('.hint'), P = g.q('.primary'); let ok = false; const L = g.q('.gl'); L.innerHTML = base;
+    g.q('.afix .row').addEventListener('click', () => { ok = false; P.disabled = true; V.textContent = ''; H.textContent = 'Tape le montant pour voir la ligne qui sera ajoutée.'; L.innerHTML = base; g.q('.gt').textContent = gE(185500); gOpen(g, true); g.later(() => gType(g, V, '1840,00', 90), 700); g.later(() => { ok = true; P.disabled = false; H.innerHTML = `Écart de <b class="neg">15,00 €</b>. Une ligne sera ajoutée aujourd'hui :<br><b>Dépenses oubliées</b> <b class="neg">-15,00 €</b>`; }, 1500); });
+    g.q('.gno').addEventListener('click', () => gOpen(g, false));
+    P.addEventListener('click', () => { if (!ok) return; gOpen(g, false); g.later(() => { gMove(g.box, '.item', 'id', () => { L.innerHTML = it('Dépenses oubliées', 'le 27 · Compte courant', -1500, 'n') + base; }); gNum(g.q('.gt'), 185500, 184000); }, 420); });
+    return async () => { await g.tap('.afix .row', 2700); await g.tap('.primary', 300); g.rest(); await g.wait(2300); };
+  }),
+  deux: el => gStage(el, 'gdeux', `<div class="lday"><div class="lh"><span>Lundi 21 décembre</span></div><div class="list gl"></div></div><div class="gkn e3"><div class="knobs plain"><div class="knob" role="button" tabindex="0"><span class="kv"><span class="ktrack"><span class="kt two"><span class="kg"><span class="kn">Deux comptes</span></span></span></span></span></div></div></div>
+      ${gSheet('', `<h2>Deux comptes</h2><div class="sub">Total : <b>40,00 €</b>. Tape la part du 1er compte, le reste va sur l'autre.</div><div class="gduo"><span class="gch1">${gDot(GCOL.pf)}Porte-monnaie</span><span class="gfld" data-f="v"></span><span class="gch1">${gDot(GCOL.cc)}Compte courant</span><span class="gfld gr">Reste : —</span></div><div class="btnrow"><button type="button" class="btn gno">Annuler</button><button type="button" class="btn primary">OK</button></div>`)}`, g => {
+    const V = g.q('[data-f="v"]'), R = g.q('.gr'), L = g.q('.gl'), cin = `<div class="row" data-id="c"><i class="dot" style="background:${GCOL.pf}"></i>${gRow('Café', 'Porte-monnaie', -240)}</div>`; let ok = false; L.innerHTML = cin;
+    g.q('.knob').addEventListener('click', () => { ok = false; V.textContent = ''; R.textContent = 'Reste : —'; L.innerHTML = cin; gOpen(g, true); g.later(() => gType(g, V, '15,00', 120), 700); g.later(() => { R.textContent = 'Reste : 25,00 €'; ok = true; }, 1450); });
+    g.q('.gno').addEventListener('click', () => gOpen(g, false));
+    g.q('.primary').addEventListener('click', () => { if (!ok) return; gOpen(g, false); g.later(() => gMove(g.box, '.gl .row', 'id', () => { L.innerHTML = cin + `<div class="row" data-id="r"><span class="dots2"><i class="dot" style="background:${GCOL.pf}"></i><i class="dot" style="background:${GCOL.cc}"></i></span>${gRow('Restaurant', 'Porte-monnaie 15,00 € · Compte courant 25,00 €', -4000).replace('<span>Porte', '<span class="wrap">Porte')}</div>`; }), 420); });
+    return async () => { await g.tap('.knob', 2300); await g.tap('.primary', 300); g.rest(); await g.wait(2500); };
+  }),
+
+  /* ----- objectifs et outils ----- */
+  analyser: el => {
+    const O = [{ i: 0, m: 'Courses', d: 'Dim. 6 décembre', v: 5961, c: GCOL.cc }, { i: 1, m: 'Restaurant', d: 'Lun. 21 décembre', v: 3226, c: GCOL.cc }, { i: 2, m: 'Cinéma', d: 'Sam. 12 décembre', v: 1150, c: GCOL.pf }], all = 41200;
+    return gStage(el, 'gan', `<div class="list tlist">${O.map(o => gTrow(o)).join('')}</div><div class="tsum idle"></div>`, g => {
+      const sel = new Set(), S = g.q('.tsum');
+      const sum = () => { const L = O.filter(o => sel.has(o.i)), t = L.reduce((s, o) => s + o.v, 0); S.classList.toggle('idle', !L.length); S.innerHTML = L.length ? `<div class="tsl"><b>${L.length} dépense${L.length > 1 ? 's' : ''} : <span class="tst">${gE(t)}</span></b><span>${Math.round(t / all * 100)} % de tes dépenses du mois · à ce rythme, ${gE(t * 12)} par an</span></div>` : '<p class="tsh">Touche des lignes pour les additionner.</p>'; };
+      sum(); g.q('.tlist').addEventListener('click', e => { const r = e.target.closest('.trow'); if (!r) return; const i = +r.dataset.i; sel.has(i) ? sel.delete(i) : sel.add(i); r.classList.toggle('on', sel.has(i)); sum(); });
+      return async () => { await g.tap('[data-i="1"]', 900); await g.tap('[data-i="2"]', 1700); };
+    });
+  },
+  objectif: el => {
+    const O = [{ i: 0, m: 'Restaurant', d: 'Lun. 21 décembre', v: 3226, c: GCOL.cc }, { i: 1, m: 'Cinéma', d: 'Sam. 12 décembre', v: 1150, c: GCOL.pf }, { i: 2, m: 'Concert', d: 'Ven. 18 décembre', v: 4500, c: GCOL.cc }], max = 12000;
+    return gStage(el, 'gob', `<div class="secth">Décembre</div><div class="list objl"><button type="button" class="row objr"><span class="in"><span class="tx"><b>Sorties</b><span class="gln"></span><span class="obar"><i></i></span></span>${gChev()}</span></button></div><p class="hint">Chaque objectif repart à zéro le 1er du mois.</p>
+      ${gSheet('', `<h2>Ajouter à « Sorties »</h2><div class="list tlist">${O.map(o => gTrow(o)).join('')}</div><div class="btnrow"><button type="button" class="btn gno">Retour</button><button type="button" class="btn primary" disabled>Ajouter</button></div>`)}`, g => {
+      const add = new Set(); let s = 0; const B = g.q('.obar i'), Ln = g.q('.gln'), P = g.q('.primary');
+      const draw = () => { const r = max - s, k = s / max; B.style.width = Math.min(100, k * 100) + '%'; g.q('.objr').classList.toggle('near', k >= .8 && r >= 0); Ln.textContent = `${gE(s)} sur ${gE(max)} · il reste ${gE(r)}`; }; draw();
+      const clr = () => { add.clear(); g.all('.trow').forEach(x => x.classList.remove('on')); P.disabled = true; P.textContent = 'Ajouter'; };
+      g.q('.objr').addEventListener('click', () => { if (s) { s = 0; draw(); } clr(); gOpen(g, true); });
+      g.q('.tlist').addEventListener('click', e => { const r = e.target.closest('.trow'); if (!r) return; const i = +r.dataset.i; add.has(i) ? add.delete(i) : add.add(i); r.classList.toggle('on', add.has(i)); P.disabled = !add.size; P.textContent = add.size ? `Ajouter (${add.size})` : 'Ajouter'; });
+      g.q('.gno').addEventListener('click', () => gOpen(g, false));
+      P.addEventListener('click', () => { const t = O.filter(o => add.has(o.i)).reduce((a, o) => a + o.v, 0); gOpen(g, false); g.later(() => { s = t; draw(); }, 420); });
+      return async () => { await g.tap('.objr', 900); await g.tap('[data-i="0"]', 300); await g.tap('[data-i="2"]', 500); await g.tap('.primary', 300); g.rest(); await g.wait(2600); };
+    });
+  },
+  etsi: el => {
+    const O = [{ i: 0, m: 'Salle de sport', d: 'Tous les mois, le 12', v: 2990 }, { i: 1, m: 'Streaming', d: 'Tous les mois, le 3', v: 1399 }, { i: 2, m: 'Abonnement téléphone', d: 'Tous les mois, le 12', v: 1599 }];
+    return gStage(el, 'gan', `<div class="list tlist">${O.map(o => gTrow(o)).join('')}</div><div class="tsum idle"></div>`, g => {
+      const sel = new Set(), S = g.q('.tsum');
+      const sum = () => { const L = O.filter(o => sel.has(o.i)), t = L.reduce((s, o) => s + o.v, 0) * 12; S.classList.toggle('idle', !L.length); S.innerHTML = L.length ? `<div class="tsl"><b>Sans ${L.length === 1 ? `« ${L[0].m} »` : `ces ${L.length} récurrents`} : <span class="tst">${gE(t)}</span> de plus en un an</b></div>` : '<p class="tsh">Sélectionne un récurrent pour voir ce que tu garderais.</p>'; };
+      sum(); g.q('.tlist').addEventListener('click', e => { const r = e.target.closest('.trow'); if (!r) return; const i = +r.dataset.i; sel.has(i) ? sel.delete(i) : sel.add(i); r.classList.toggle('on', sel.has(i)); sum(); });
+      return async () => { await g.tap('[data-i="0"]', 1300); await g.tap('[data-i="1"]', 1700); };
+    });
+  },
+
+  /* ----- récap et export ----- */
+  bilan: el => gStage(el, 'gbil', `<div class="seg" data-seg="gbil"><button type="button" data-v="m" class="on">Mois</button><button type="button" data-v="y">Année</button></div><div class="gfade">
+      <div class="gp" data-p="m"><div class="card rc"><div class="cap">Différence du mois</div><div class="big pos">1 187,60 €</div><div class="pg2"><div><span class="cap">Pertes</span><b class="neg">712,40 €</b></div><div><span class="cap">Gains</span><b class="pos">1 900,00 €</b></div></div></div><div class="list"><div class="row"><span class="in"><span class="tx"><b>Solde fin de mois</b></span><span class="val pos">1 967,00 €</span></span></div></div></div>
+      <div class="gp off" data-p="y"><div class="card rc"><div class="cap">Épargné en 2026</div><div class="big pos">3 351,70 €</div><div class="legend"><span><i class="dot" style="background:var(--green)"></i>Gains 22 864,10 €</span><span><i class="dot" style="background:var(--red)"></i>Pertes 19 512,40 €</span></div><div class="pg2"><div><span class="cap">Solde</span><b class="pos">1 967,00 €</b></div><div><span class="cap">Espèces · compte</span><b class="sm">111,90 € · 1 855,10 €</b></div></div></div></div></div>`, g => {
+    const set = v => { g.all('.seg button').forEach(b => b.classList.toggle('on', b.dataset.v === v)); g.all('.gp').forEach(p => p.classList.toggle('off', p.dataset.p !== v)); const b = g.q(`[data-p="${v}"] .big`); gNum(b, 0, v === 'm' ? 118760 : 335170); };
+    g.q('.seg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) set(b.dataset.v); });
+    return async () => { await g.tap('[data-v="y"]', 2000); await g.tap('[data-v="m"]', 1200); };
+  }),
+  annee: el => {
+    const M = [['Août', 'Août', 1900, 1712], ['Sept.', 'Septembre', 1900, 1390], ['Oct.', 'Octobre', 1964, 887], ['Nov.', 'Novembre', 1900, 814], ['Déc.', 'Décembre', 620, 832]], mx = 1964;
+    return gStage(el, 'g2 gannee', `<div class="gsc gy"><div class="gyt">2026</div><div class="list yl">${M.map((m, i) => { const d = (m[2] - m[3]) * 100; return `<button type="button" class="row${i === 4 ? ' now' : ''}" data-i="${i}"><span class="in"><span class="mn">${m[0]}</span><span class="yb"><i style="width:${m[2] / mx * 100}%;background:var(--green)"></i><i style="width:${m[3] / mx * 100}%;background:var(--red)"></i></span><span class="val ${d < 0 ? 'neg' : 'pos'}">${gS(d)}</span></span></button>`; }).join('')}</div></div>
+      <div class="gsc gm off"><div class="gyt"></div><div class="card rc"><div class="cap">Différence du mois</div><div class="big"></div><div class="pg2"><div><span class="cap">Pertes</span><b class="neg"></b></div><div><span class="cap">Gains</span><b class="pos"></b></div></div></div></div>`, g => {
+      const Y = g.q('.gy'), Mo = g.q('.gm'), back = () => { Y.classList.remove('off'); Mo.classList.add('off'); };
+      g.q('.yl').addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; const m = M[r.dataset.i], d = (m[2] - m[3]) * 100, b = g.q('.big'); g.q('.gm .gyt').textContent = m[1]; b.className = 'big ' + (d < 0 ? 'neg' : 'pos'); gNum(b, 0, d, x => (x < 0 ? '-' : '') + gE(x)); g.q('.gm .pg2 .neg').textContent = gE(m[3] * 100); g.q('.gm .pg2 .pos').textContent = gE(m[2] * 100); Y.classList.add('off'); Mo.classList.remove('off'); g.later(back, 3000); });
+      return async () => { await g.tap('[data-i="2"]', 300); g.rest(); await g.wait(3000); };
+    });
+  },
+  export: el => gStage(el, 'g2 gexp', `<div class="gsc ge1"><button type="button" class="pill">${ICON.down}Exporter 2026 en Excel</button></div><div class="gsc ge2 off"><div class="gxls"><div class="gxt"><b>Récap 2026</b><span>Opérations 2026</span><span>Janvier</span><span>Février</span></div><div class="gxg">${[['Mois', 'Dépenses', 'Gains', 'Différence'], ['Janvier', '1 512,40', '1 900,00', '387,60'], ['Février', '1 204,10', '1 900,00', '695,90'], ['Mars', '1 388,00', '1 950,00', '562,00'], ['Avril', '1 610,20', '1 900,00', '289,80']].map((r, i) => `<div class="gxr${i ? '' : ' h'}">${r.map((c, j) => `<span${i && j === 1 ? ' class="neg"' : i && j > 1 ? ' class="pos"' : ''}>${c}</span>`).join('')}</div>`).join('')}</div></div></div>
+      ${gSheet('', `<div class="sbar"><button type="button" class="l">Annuler</button><h2>Exporter en Excel</h2><button type="button" class="rt">Exporter</button></div>${gWheelHtml(['2024', '2025', '2026', '2027', '2028'])}`)}`, g => {
+    let W = null; const a = g.q('.ge1'), b = g.q('.ge2');
+    g.q('.pill').addEventListener('click', () => { if (!W) W = gWheel(g.q('.gwh'), 2); gOpen(g, true); });
+    g.q('.l').addEventListener('click', () => gOpen(g, false));
+    g.q('.rt').addEventListener('click', () => { const y = 2024 + W.get(); g.q('.gxt').children[0].textContent = 'Récap ' + y; g.q('.gxt').children[1].textContent = 'Opérations ' + y; gOpen(g, false); g.later(() => { a.classList.add('off'); b.classList.remove('off'); }, 350); g.later(() => { b.classList.add('off'); a.classList.remove('off'); }, 4600); });
+    return async () => { await g.tap('.pill', 1100); await g.tap('.rt', 300); g.rest(); await g.wait(4300); };
+  })
+});
 
 /* v1.38 : place gardée sous les listes des Outils = hauteur réelle de la bulle du bas */
 const sumRO = window.ResizeObserver ? new ResizeObserver(es => { for (const e of es) { const b = e.target, pg = b.closest('.tools'); if (!pg) continue; const r = b.getBoundingClientRect(); pg.style.setProperty('--sumh', Math.ceil(window.innerHeight - r.top + 16) + 'px'); } }) : null;
@@ -4142,7 +4699,7 @@ function viewRecurrents(app) {
     const deps = on.filter(([, r]) => r.v < 0), gains = on.filter(([, r]) => r.v > 0);
     $('#recBody').innerHTML = !all.length
       ? `<div class="card emptycard"><p><b>Aucun récurrent pour le moment.</b></p><p class="cap">Loyer, abonnements, salaire : note-les ici une seule fois et choisis la fréquence. Ils s'ajoutent tout seuls à tes mois.</p><button type="button" class="btn primary" id="recNew2">Ajouter un récurrent</button></div>`
-      : `<div class="rbub"><div class="card rtin">
+      : `<i class="rsent"></i><div class="rbub"><div class="card rtin">
           <div class="rtot"><div class="rth">Total des récurrents</div>
           <div><span class="cap">Dépenses</span><b class="neg">${esc(money(totDep))}</b></div><div><span class="cap">Revenus</span><b class="pos">${esc(money(totGain))}</b></div>
           <div class="rpass"><span class="cap">Déjà passés ce mois-ci</span><i class="neg">${esc(money(dep))}</i></div><div class="rpass"><span class="cap">&nbsp;</span><i class="pos">${esc(money(gain))}</i></div></div>
@@ -4176,12 +4733,11 @@ function recBubble() {
   const measure = () => {
     if (!b.isConnected) return;
     const H = full.offsetHeight, h = mini.offsetHeight;
-    b.style.setProperty('--H', H + 'px'); b.style.setProperty('--h', h + 'px');
-    const pr = document.createElement('i'); pr.style.cssText = 'display:block;position:absolute;visibility:hidden;width:1px;height:var(--T)'; b.appendChild(pr);
-    const T = pr.offsetHeight || 22; pr.remove();   // place de la bulle sous le haut de l'écran
-    b.style.position = 'static';   // place réelle de l'encadré, sans l'effet collant
-    const y0 = b.getBoundingClientRect().top + window.scrollY; b.style.position = '';
-    b.style.setProperty('--ra', Math.max(0, y0 - T) + 'px'); b.style.setProperty('--rb', Math.max(1, y0 - T + H - h) + 'px');
+    const put = (k, v) => { if (b.style.getPropertyValue(k) !== v) b.style.setProperty(k, v); };
+    put('--H', H + 'px'); put('--h', h + 'px');
+    const T = Math.round(parseFloat(getComputedStyle(b).top) + H - h) || 22;   // place de la bulle sous le haut de l'écran
+    const y0 = $('.rsent').getBoundingClientRect().top + window.scrollY;   // place réelle de l'encadré (repère juste au-dessus), sans décoller la bulle
+    put('--ra', Math.max(0, y0 - T) + 'px'); put('--rb', Math.max(1, y0 - T + H - h) + 'px');
     b.__r = [Math.max(0, y0 - T), Math.max(1, y0 - T + H - h)];
     scrub();
   };
@@ -4193,7 +4749,12 @@ function recBubble() {
   };
   if (!SCROLL_TL) b.classList.add('js');
   measure(); requestAnimationFrame(measure);
+  const live = () => { clearTimeout(recBubble.t); if (b.isConnected) b.classList.add('live'); };
+  clearTimeout(recBubble.t); recBubble.live = live;
+  if (recBubble.seen === b.closest('[data-view]') || window.scrollY > 0) live(); else recBubble.t = setTimeout(live, 700);
+  recBubble.seen = b.closest('[data-view]');
   if (!recBubble.on) {
+    for (const ev of ['touchstart', 'wheel', 'scroll', 'keydown']) window.addEventListener(ev, () => { const x = $('.rbub:not(.live)'); if (x && (ev !== 'scroll' || window.scrollY > 0)) recBubble.live(); }, { passive: true });
     recBubble.on = true;
     let raf = 0;
     window.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; recBubble.scrub && recBubble.scrub(); }); }, { passive: true });
@@ -4375,7 +4936,7 @@ function viewSettings(app, arg) {
     </div>
 
     <div class="secth">Mes comptes</div>
-    <div class="list" id="accCard">
+    ${tipInline('reglages')}<div class="list" id="accCard">
       <div id="accMgr"></div>
     </div>
     <p class="hint">Chaque opération est notée sur un compte. Glisse l'accueil vers la gauche pour voir le solde de chacun.</p>
@@ -4391,7 +4952,7 @@ function viewSettings(app, arg) {
 
     <div class="secth">L'appli</div>
     <div class="list">
-      <button type="button" class="row" id="guideAgain">${ico('#AF52DE', 'book')}<span class="in"><span class="tx"><b>Revoir le guide</b><span>Les 5 bulles du premier lancement</span></span><span class="chev">${ICON.chevR}</span></span></button>
+      <a href="#/guide" class="row" id="guideAgain">${ico('#AF52DE', 'book')}<span class="in"><span class="tx"><b>Guide de l'appli</b><span>Tout ce que l'appli sait faire, avec des démonstrations</span></span><span class="chev">${ICON.chevR}</span></span></a>
       <button type="button" class="row" id="installBtn">${ico('#8E8E93', 'phone')}<span class="in"><span class="tx"><b>Installer sur le téléphone</b></span><span class="chev">${ICON.chevR}</span></span></button>
       <button type="button" class="row" id="shareBtn">${ico('#34C759', 'share')}<span class="in"><span class="tx"><b>Partager l'appli à un proche</b><span>Chacun a son propre tableau, séparé du tien</span></span><span class="chev">${ICON.chevR}</span></span></button>
     </div>
@@ -4402,7 +4963,6 @@ function viewSettings(app, arg) {
   </div>`;
   $('#logout')?.addEventListener('click', () => store.signOut());
   $('#xlsGo').addEventListener('click', exportSheet);
-  $('#guideAgain').addEventListener('click', () => startGuide(true));
   $('#installBtn').addEventListener('click', installSheet);
   bindSeg(app, 'theme', v => { localStorage.setItem('budget-theme', v); applyTheme(); });
   $('#swatches').addEventListener('click', e => {
@@ -4432,7 +4992,7 @@ function viewSettings(app, arg) {
     $('#spDep').innerHTML = spDepHtml(); bindDep();
   }
   drawAcc();
-  if (arg === 'comptes') setTimeout(() => $('#accCard')?.scrollIntoView({ block: 'start' }), 30);
+  if (arg === 'comptes') setTimeout(() => ($('.tipin') || $('#accCard'))?.scrollIntoView({ block: 'start' }), 30);
   return () => drawAcc();
 }
 function spDepHtml() {
@@ -4693,11 +5253,13 @@ function maybeOnboard() {
 const guideKey = () => `budget-guide:${S.user?.uid || 'local'}`;
 function maybeGuide() {
   if (obPending() || $('#onb') || $('#guide') || !S.ready || !$('#sheet').hidden || !$('#app [data-view]') || document.body.dataset.view === 'login') return;
-  const seen = Number(localStorage.getItem(guideKey()) || 0);
-  if (seen >= GUIDE_VERSION) return maybeTip();
-  const isNew = !Object.values(S.months).some(mo => Object.keys(mo.ops || {}).length);
-  localStorage.setItem(guideKey(), String(GUIDE_VERSION));
-  if (isNew) { localStorage.setItem(tipKey(), JSON.stringify({ on: 1, done: [] })); maybeTip(); }
+  if (Number(localStorage.getItem(guideKey()) || 0) < GUIDE_VERSION) localStorage.setItem(guideKey(), String(GUIDE_VERSION));
+  if (localStorage.getItem(tipKey()) === null) {
+    const isNew = !hasOps();
+    // nouveaux comptes : toutes les bulles ; comptes déjà utilisés : seulement si TIPS_FOR = 'tous' (sans « ta première dépense »)
+    if (isNew || TIPS_FOR === 'tous') localStorage.setItem(tipKey(), JSON.stringify({ on: 1, done: isNew ? [] : ['home'] }));
+  }
+  maybeTip();
 }
 function startGuide(manual) {
   let i = 0;
