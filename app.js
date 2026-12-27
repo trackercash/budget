@@ -15,7 +15,7 @@ const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
 // jour de la semaine calculé depuis la vraie date : juste pour toutes les années (bissextiles comprises)
 const wday = (y, m, d) => new Date(y, m - 1, d).getDay();
 const MODES = { cb: 'Carte bancaire', esp: 'Espèces', ret: 'Retrait (compte → espèces)', depot: 'Dépôt (espèces → compte)', vir: 'Virement entre comptes' };
-const APP_VERSION = 'v1.41';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
+const APP_VERSION = 'v1.42';   // numéro donné par Joyna à chaque zip (le même dans sw.js)
 const FINE = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(pointer: coarse)').matches;   // souris (ordinateur)
 const MOVE = p => p === 'ret' || p === 'depot' || p === 'vir';   // mouvements d'argent entre comptes (total inchangé)
 const TAG = { cb: '💳', esp: '💶', ret: '🏧', depot: '🏦', vir: '↔️' };
@@ -761,7 +761,6 @@ function openSheet(html, mount) {
   if (s.hidden) sheetPos = { y: getY(), x: $('#tw')?.scrollLeft ?? null, view: location.hash };
   s.innerHTML = `<div class="backdrop"></div><div class="panel" role="dialog" aria-modal="true"><div class="grab"></div>${html}</div>`;
   s.hidden = false;
-  sheetIn($('.panel', s));
   $('#toast').hidden = true;
   $('.backdrop', s).addEventListener('click', closeSheet);
   $$('[data-close]', s).forEach(b => b.addEventListener('click', closeSheet));
@@ -770,6 +769,7 @@ function openSheet(html, mount) {
   dragToClose(pn, $('.backdrop', s), sheetDirty, closeSheet, s);
   timeHints(pn);
   fitSheet();
+  sheetIn(pn);
   pn.addEventListener('click', () => setTimeout(fitSheet, 0));
 }
 // case d'heure vide : on montre « 00:00 » en gris, comme exemple (rien n'est enregistré tant qu'on ne choisit pas une heure)
@@ -803,6 +803,16 @@ function Wheel(opts) {
   for (let r = 0; r < reps; r++) for (let i = 0; i < n; i++) html += `<div class="rw-i">${esc(String(items[i].t))}</div>`;
   el.innerHTML = html;
   const rows = el.children;
+  // effet cylindre seulement sur les lignes autour du centre (une animation par ligne coûte cher à créer)
+  const WIN = RW_NATIVE ? 14 : 0; let wa = -1, wb = -1, wc = -99;
+  if (WIN) el.classList.add('win');
+  const tilt = c => {
+    if (!WIN || Math.abs(c - wc) < 4) return; wc = c;
+    const a = Math.max(0, c - WIN), b = Math.min(rows.length - 1, c + WIN);
+    if (wa >= 0) for (let j = wa; j <= wb; j++) if (j < a || j > b) rows[j].classList.remove('tl');
+    for (let j = a; j <= b; j++) if (wa < 0 || j < wa || j > wb) rows[j].classList.add('tl');
+    wa = a; wb = b;
+  };
   let IH = 40, cur = -1, touching = false, idleT = 0, raf = 0, painted = [];
   const pos = () => Math.round(el.scrollTop / IH);
   const kOf = p => ((p % n) + n) % n;
@@ -824,7 +834,7 @@ function Wheel(opts) {
     if (Math.floor(p / n) !== mid) { el.scrollTop = (mid * n + kOf(p)) * IH; if (!RW_NATIVE) paint(); }
   };
   const tick = () => {
-    raf = 0;
+    raf = 0; tilt(pos());
     if (!RW_NATIVE) paint();
     const k = kOf(pos());
     if (k !== cur) { cur = k; opts.onChange && opts.onChange(items[k].v); }
@@ -855,7 +865,22 @@ function Wheel(opts) {
     if (!smooth) tick();
   };
   const mount = () => { IH = rows[0].offsetHeight || 40; set(opts.value, false); };
-  return { el, get: value, set, mount };
+  // pendant que la fenêtre bouge : une image simple de la roulette (mêmes tailles, sans défilement ni relief)
+  let frozen = [];
+  const freeze = on => {
+    for (const r of frozen) { r.style.transform = ''; r.style.opacity = ''; r.style.visibility = ''; }
+    frozen = [];
+    if (!on) { el.classList.remove('frz'); if (!RW_NATIVE) paint(); return; }
+    const H = el.clientHeight, pad = parseFloat(getComputedStyle(el).paddingTop) || 3 * IH, st = el.scrollTop, c = Math.round(st / IH);
+    for (let j = Math.max(0, c - 5); j <= Math.min(rows.length - 1, c + 5); j++) {
+      const p = Math.max(0, Math.min(1, (st + H - (pad + j * IH)) / (H + IH))), q = Math.abs(1 - 2 * p), r = rows[j];
+      const ang = (-62 + 124 * p) * Math.PI / 180, k = 420 / (420 + 70 * q);
+      r.style.transform = `scale(${k.toFixed(4)},${(k * Math.cos(ang)).toFixed(4)})`;
+      r.style.opacity = (.1 + .9 * (1 - q)).toFixed(3); r.style.visibility = 'visible'; frozen.push(r);
+    }
+    el.classList.add('frz');
+  };
+  return { el, get: value, set, mount, freeze };
 }
 function wheelRow(cols, sep) {   // une ou plusieurs colonnes côte à côte : on glisse sur toute la largeur
   const box = document.createElement('div'); box.className = 'rw';
@@ -867,30 +892,31 @@ const RW_YEARS = y0 => rwRange(Math.min(2000, y0), Math.max(2100, y0));
 const RW_MONTHS = () => rwRange(1, 12, i => MOIS[i - 1]);
 
 // ouverture / fermeture des fenêtres du bas : le même mouvement doux partout (téléphone)
-const SHEET_EASE = 'cubic-bezier(.32,.72,0,1)', SHEET_IN = 440, SHEET_OUT = 320;
-const phoneSheet = () => !window.matchMedia('(min-width:700px)').matches && !!Element.prototype.animate;
-// la fenêtre est construite sous l'écran (elle s'y dessine déjà), puis monte du bas : l'animation attend deux images
-// fluides de suite (au plus 12 images), donc rien n'est sauté même si la construction prend du temps
-function sheetIn(pn) {
-  if (!phoneSheet()) return;
-  const OFF = 'translateY(calc(100% + 40px))';
-  pn.style.transition = 'none'; pn.style.transform = OFF;
-  let last = 0, calm = 0, n = 0;
-  const go = () => {
-    pn.style.transform = '';
-    pn.__in = pn.animate([{ transform: OFF }, { transform: 'translateY(0)' }], { duration: SHEET_IN, easing: SHEET_EASE });
-    pn.__in.onfinish = () => { pn.style.transition = ''; };
-  };
-  const wait = t => { if (!pn.isConnected) return; calm = last && t - last < 24 ? calm + 1 : 0; last = t; if (calm < 2 && ++n < 12) return requestAnimationFrame(wait); go(); };
-  requestAnimationFrame(wait);
+const SHEET_IN = 500, SHEET_IN_E = 'cubic-bezier(.42,.12,.16,1)', SHEET_OUT = 400, SHEET_OUT_E = 'cubic-bezier(.3,0,.2,1)';
+const SHEET_OFF = 'translateY(calc(100% + 40px))';
+const phoneSheet = () => !window.matchMedia('(min-width:700px)').matches;
+// pendant qu'une roulette monte ou descend, la fenêtre du dessous ne bouge plus (moins à redessiner)
+const sheetCalm = on => document.documentElement.classList.toggle('shmov', on);
+// la fenêtre, déjà construite sous l'écran, monte du bas (transition CSS, gérée par le système)
+function sheetIn(pn, done) {
+  if (!phoneSheet()) { done?.(); return; }
+  const calm = !!pn.closest('#tpov');
+  pn.style.transition = 'none'; pn.style.transform = SHEET_OFF;
+  void pn.offsetHeight;
+  if (calm) sheetCalm(true);
+  pn.style.transition = `transform ${SHEET_IN}ms ${SHEET_IN_E}`; pn.style.transform = 'translateY(0)';
+  const end = () => { if (!pn.__end) return; clearTimeout(pn.__end); pn.__end = 0; pn.style.transition = ''; pn.style.transform = ''; if (calm) sheetCalm(false); done?.(); };
+  pn.__end = setTimeout(end, SHEET_IN + 60); pn.addEventListener('transitionend', end, { once: true });
 }
 // la fenêtre redescend depuis là où elle est ; pendant ce temps elle ne reçoit plus aucun toucher
 function sheetOut(pn, done) {
-  pn.__in?.cancel();
-  const from = getComputedStyle(pn).transform;
-  pn.style.transition = 'none';
-  const a = pn.animate([{ transform: from === 'none' ? 'translateY(0)' : from }, { transform: 'translateY(calc(100% + 40px))' }], { duration: SHEET_OUT, easing: SHEET_EASE, fill: 'forwards' });
-  a.onfinish = a.oncancel = done;
+  if (pn.__end) { clearTimeout(pn.__end); pn.__end = 0; }
+  const calm = !!pn.closest('#tpov'), from = getComputedStyle(pn).transform;
+  pn.style.transition = 'none'; pn.style.transform = from === 'none' ? 'translateY(0)' : from; void pn.offsetHeight;
+  if (calm) sheetCalm(true);
+  pn.style.transition = `transform ${SHEET_OUT}ms ${SHEET_OUT_E}`; pn.style.transform = SHEET_OFF;
+  let t = 0; const end = () => { if (!t) return; clearTimeout(t); t = 0; if (calm) sheetCalm(false); done(); };
+  t = setTimeout(end, SHEET_OUT + 60); pn.addEventListener('transitionend', end, { once: true });
 }
 const tpovOpen = () => $('#tpov:not(.closing)');
 // fenêtre du bas qui porte une roulette (par-dessus tout, même au-dessus d'une autre fenêtre)
@@ -913,13 +939,15 @@ function pickOpen(title, build, inp) {
     if (ov.classList.contains('closing')) return;
     rwLifted = false;
     const pn = $('.panel', ov);
-    if (phoneSheet() && !ov.dataset.dragged && pn) { ov.classList.add('closing'); ov.style.pointerEvents = 'none'; ov.setAttribute('aria-hidden', 'true'); sheetOut(pn, () => ov.remove()); }
+    if (phoneSheet() && !ov.dataset.dragged && pn) { wheels.forEach(w => w.freeze(true)); ov.classList.add('closing'); ov.style.pointerEvents = 'none'; ov.setAttribute('aria-hidden', 'true'); sheetOut(pn, () => ov.remove()); }
     else ov.remove();
     if (inp) { inp.focus({ preventScroll: true }); inp.blur(); }
   };
   const ok = build($('.rwb', ov), w => (wheels.push(w), w), close, $('[data-ok]', ov));
-  sheetIn($('.panel', ov));
-  requestAnimationFrame(() => { wheels.forEach(w => w.mount()); wheels[0]?.el.focus({ preventScroll: true }); });
+  wheels.forEach(w => w.mount());
+  if (phoneSheet()) wheels.forEach(w => w.freeze(true));
+  sheetIn($('.panel', ov), () => { if (!ov.classList.contains('closing')) wheels.forEach(w => w.freeze(false)); });
+  wheels[0]?.el.focus({ preventScroll: true });
   $('.backdrop', ov).addEventListener('click', close); $('[data-x]', ov).addEventListener('click', close);
   $('[data-ok]', ov).addEventListener('click', () => { if ($('[data-ok]', ov).disabled) return; if (ok() !== false) close(); });
   ov.addEventListener('keydown', e => {
@@ -1199,7 +1227,9 @@ function closeSheet() {
   if (!pos || pos.view !== location.hash) return;
   // on remet la page où elle était (le clavier de l'iPhone et le tableau redessiné peuvent la déplacer)
   let touched = false; const stop = () => { touched = true; };
-  ['touchstart', 'wheel', 'pointerdown', 'keydown'].forEach(t => window.addEventListener(t, stop, { once: true, passive: true, capture: true }));
+  const evs = ['touchstart', 'wheel', 'pointerdown', 'keydown'];
+  evs.forEach(t => window.addEventListener(t, stop, { once: true, passive: true, capture: true }));
+  setTimeout(() => evs.forEach(t => window.removeEventListener(t, stop, { capture: true })), 1000);
   const restore = () => { if (touched || location.hash !== pos.view || !$('#sheet').hidden) return; setY(pos.y); const tw = $('#tw'); if (tw && pos.x != null) tw.scrollLeft = pos.x; };
   restore(); requestAnimationFrame(restore); setTimeout(restore, 120); setTimeout(restore, 400);
 }
@@ -1267,11 +1297,13 @@ function pageIn(pgEl) {
   clearTimeout(pgEl.__pin); pgEl.__pin = setTimeout(() => { pgEl.classList.remove('pin'); const r = pgEl.__redo; pgEl.__redo = null; r && r.forEach(f => f()); }, 2000);
   animNums(false, pgEl);
 }
+const NUMF = {};
+const numFmt = dec => NUMF[dec] || (NUMF[dec] = new Intl.NumberFormat('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }));
 function animNums(fresh, root) {
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const view = location.hash.split('/').slice(0, 2).join('/');
   if (!root && (fresh || view !== numView)) { numLast.clear(); numView = view; }
-  const all = [...document.querySelectorAll(NUM_SEL)].filter((e, i, a) => a.indexOf(e) === i);
+  const all = [...document.querySelectorAll(NUM_SEL)];
   all.forEach((el, i) => {
     if (root && !root.contains(el)) return;   // une page de l'accueil qui arrive : ses chiffres repartent de 0
     const txt = el.textContent, m = /([−+-]?)\s?(\d(?:[\d\u202f\u00a0 ]*\d)?)(,(\d+))?/.exec(txt);
@@ -1283,7 +1315,8 @@ function animNums(fresh, root) {
     numLast.set(key, target);
     if (from === target || el.__anim) return;
     const t0 = performance.now(), D = root ? 1100 : 350, minus = m[1] === '−' ? '−' : '-';
-    const fmt = v => { const a = Math.abs(v).toLocaleString('fr-FR', { minimumFractionDigits: dec, maximumFractionDigits: dec }); const sg = v < 0 ? minus : (m[1] === '+' && v > 0 ? '+' : ''); return txt.slice(0, m.index) + (sg ? sg + (m[0].charAt(1) === ' ' ? ' ' : '') : '') + a + txt.slice(m.index + m[0].length); };
+    const nfd = numFmt(dec);
+    const fmt = v => { const a = nfd.format(Math.abs(v)); const sg = v < 0 ? minus : (m[1] === '+' && v > 0 ? '+' : ''); return txt.slice(0, m.index) + (sg ? sg + (m[0].charAt(1) === ' ' ? ' ' : '') : '') + a + txt.slice(m.index + m[0].length); };
     el.__anim = true;
     const step = now2 => {
       if (!el.isConnected) return;
@@ -1318,7 +1351,7 @@ function glide(seg) {
     edges();
   };
   seg.addEventListener('scroll', edges, { passive: true });
-  if (window.ResizeObserver) new ResizeObserver(show).observe(seg);
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => { if (!seg.isConnected) return ro.disconnect(); show(); }); ro.observe(seg); }
   requestAnimationFrame(show);
   return show;
 }
@@ -2589,7 +2622,8 @@ function drawUpPage() {
       sc.style.setProperty('--ft', t.toFixed(3)); sc.style.setProperty('--fb', b.toFixed(3));
     };
     sc.addEventListener('scroll', () => { fade(); upTint(el); }, { passive: true }); el.__fade = () => { fade(); upTint(el); };
-    addEventListener('resize', () => upTint(el));
+    const onRz = () => { if (!el.isConnected) return removeEventListener('resize', onRz); upTint(el); };
+    addEventListener('resize', onRz);
   }
   { const u = upcomingItems(), n = u.pinned.length + u.todo.length + u.soon.length, b = $('#upAll', el); b.hidden = !n; b.textContent = `Voir tout (${n})`; }
   drawUpcoming($('#upFull', el), 'left');
@@ -2750,7 +2784,7 @@ function bindPager(app) {
   dots.forEach(b => b.addEventListener('click', () => pg.scrollTo({ left: Number(b.dataset.pg) * pg.clientWidth, behavior: 'smooth' })));
   // sur ordinateur, les flèches du clavier changent aussi de page (hors des champs de saisie)
   const onKey = e => {
-    if (!$('#pager')) return document.removeEventListener('keydown', onKey);
+    if (!pg.isConnected) return document.removeEventListener('keydown', onKey);
     if (e.target.closest('input,textarea,select') || !$('#sheet').hidden) return;
     const n = dots.length - 1, i = at();
     if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') pg.scrollTo({ left: Math.max(0, Math.min(n, i + (e.key === 'ArrowRight' ? 1 : -1))) * pg.clientWidth, behavior: 'smooth' });
@@ -3041,8 +3075,9 @@ function viewTable(app, arg) {
     e.stopPropagation();
     const p = $('#legend'); p.hidden = !p.hidden; $('#tinfo').setAttribute('aria-expanded', String(!p.hidden));
   });
+  const legendEl = $('#legend');
   document.addEventListener('click', function closePop(e) {
-    if (!$('#legend')) return document.removeEventListener('click', closePop);
+    if (!legendEl?.isConnected) return document.removeEventListener('click', closePop);
     if (!e.target.closest('#legend')) $('#legend').hidden = true;
   });
 
